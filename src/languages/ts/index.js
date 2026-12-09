@@ -567,8 +567,8 @@ export default (options = {}) => {
 	function body(context, node) {
 		reset_comment_index(node);
 
-		/** @type {string | null} */
-		let prev_type = null;
+		/** @type {TSESTree.Node | null} */
+		let prev = null;
 		let prev_multiline = false;
 
 		for (let i = 0; i < node.body.length; i += 1) {
@@ -578,8 +578,11 @@ export default (options = {}) => {
 			const child_context = context.new();
 			child_context.visit(child);
 
-			if (prev_type !== null) {
-				if (child_context.multiline || prev_multiline || child.type !== prev_type) {
+			if (prev !== null) {
+				const same_group =
+					child.type === prev.type || (is_module_reference(child) && is_module_reference(prev));
+
+				if (child_context.multiline || prev_multiline || !same_group) {
 					context.margin();
 				}
 
@@ -594,7 +597,7 @@ export default (options = {}) => {
 				node.body[i + 1]?.loc?.end ?? node.loc?.end ?? null
 			);
 
-			prev_type = child.type;
+			prev = child;
 			prev_multiline = child_context.multiline;
 		}
 
@@ -3065,6 +3068,19 @@ function handle_var_declarator(node, context, no_in) {
 		context.write(' = ');
 		maybe_wrap(context, node.init, no_in && contains_in_operator(node.init));
 	}
+}
+
+/**
+ * Imports and re-exports are kept in one group without blank lines between them,
+ * since tools such as TypeScript's Organize Imports treat a blank line as the end of a group
+ * @param {TSESTree.Node} node
+ */
+function is_module_reference(node) {
+	return (
+		node.type === 'ImportDeclaration' ||
+		node.type === 'ExportAllDeclaration' ||
+		(node.type === 'ExportNamedDeclaration' && !!node.source)
+	);
 }
 
 /**

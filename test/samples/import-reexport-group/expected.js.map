@@ -1,0 +1,11 @@
+{
+  "version": 3,
+  "names": [],
+  "sources": [
+    "input.js"
+  ],
+  "sourcesContent": [
+    "import { a } from './a';\nexport * as b from './b';\nexport { c } from './c';\nexport { d } from './d';\nimport e from './e';\n\nconst f = a;\nexport { f };\nexport { g } from './g';\n"
+  ],
+  "mappings": "AAAA,MAAM,GAAG,CAAC,QAAQ,KAAK,CAAC;AACxB,MAAM,MAAM,CAAC,MAAM,KAAK,CAAC;AACzB,MAAM,GAAG,CAAC,QAAQ,KAAK,CAAC;AACxB,MAAM,GAAG,CAAC,QAAQ,KAAK,CAAC;AACxB,MAAM,CAAC,CAAC,MAAM,KAAK,CAAC;;AAEpB,KAAK,CAAC,CAAC,GAAG,CAAC,CAAC;;AACZ,MAAM,GAAG,CAAC,GAAG;AACb,MAAM,GAAG,CAAC,QAAQ,KAAK,CAAC,AACxB"
+}
