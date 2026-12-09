@@ -1005,6 +1005,7 @@ export default (options = {}) => {
 		 * @param {Context} context
 		 */
 		'RestElement|SpreadElement': (node, context) => {
+			if ('decorators' in node) inline_decorators(context, node);
 			context.write('...');
 			context.visit(node.argument);
 
