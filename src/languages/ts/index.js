@@ -565,6 +565,7 @@ export default (options = {}) => {
 	 * @param {TSESTree.Node & { body: TSESTree.Node[] }} node
 	 */
 	function body(context, node) {
+		const previous_comment_index = comment_index;
 		reset_comment_index(node);
 
 		/** @type {string | null} */
@@ -606,6 +607,9 @@ export default (options = {}) => {
 				node.loc.end,
 				false
 			);
+		} else if (comment_index === comments.length) {
+			// a synthetic body has none of the comments; leave them to the nodes after it
+			comment_index = previous_comment_index;
 		}
 	}
 
