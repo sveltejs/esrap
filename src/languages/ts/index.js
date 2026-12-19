@@ -506,8 +506,10 @@ export default (options = {}) => {
 			const next = i === nodes.length - 1 ? until : nodes[i + 1]?.loc?.start || null;
 			flush_trailing_comments(child_context, child?.loc?.end || null, next);
 
-			length += child_context.measure() + 1;
 			multiline ||= child_context.multiline;
+			// the length only decides whether the sequence goes multiline (> 60),
+			// so stop measuring (which walks the child's whole output) once it's known
+			if (!multiline && length <= 60) length += child_context.measure() + 1;
 
 			return child_context;
 		});
@@ -3140,9 +3142,10 @@ function handle_var_declaration(node, context, no_in = false) {
 		handle_var_declarator(d, child_context, no_in);
 	}
 
-	const length = child_context.measure() + 2 * (node.declarations.length - 1);
-
-	const multiline = child_context.multiline || (node.declarations.length > 1 && length > 50);
+	const multiline =
+		child_context.multiline ||
+		(node.declarations.length > 1 &&
+			child_context.measure() + 2 * (node.declarations.length - 1) > 50);
 
 	if (multiline) {
 		context.multiline = true;
