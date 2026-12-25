@@ -54,6 +54,9 @@ const { code, map } = print(
     // how string literals should be quoted — `single` (the default) or `double`
     quotes: 'single',
 
+    // set to false to preserve explicit properties such as `{ x: x }`
+    normalizeShorthand: true,
+
     // an array of `{ type: 'Line' | 'Block', value: string, loc: { start, end } }` objects
     comments: [],
 
