@@ -1694,6 +1694,7 @@ export default (options = {}) => {
 
 			const shorthand =
 				!node.computed &&
+				(options.normalizeShorthand !== false || node.shorthand) &&
 				node.kind === 'init' &&
 				node.key.type === 'Identifier' &&
 				value.type === 'Identifier' &&
