@@ -151,6 +151,34 @@ function sourcePositionsAt(code, needle, mappings) {
 	return (mappings[gen_line] ?? []).filter((s) => s[0] === gen_col).map((s) => s.slice(2));
 }
 
+test('maps template elements after reformatting an interpolation', () => {
+	const source = 'tag`first${first}middle${(\n  y+1\n)}last`;';
+	/** @type {any[]} */
+	const tokens = [];
+	const { ast } = acornParse(source, { fileExtension: 'js', tokens });
+	const options = { sourceMapEncodeMappings: false };
+	const { code, map } = print(ast, ts(), options);
+
+	expect(code).toBe('tag`first${first}middle${y + 1}last`;');
+	expect(sourcePositionsAt(code, 'first', map.mappings)).toEqual([[0, 4]]);
+	expect(sourcePositionsAt(code, 'middle', map.mappings)).toEqual([[0, 17]]);
+	expect(sourcePositionsAt(code, 'last', map.mappings)).toEqual([[2, 2]]);
+	expect(sourcePositionsAt(code, '`;', map.mappings)).toEqual([[2, 6]]);
+
+	// Espree and typescript-estree include the delimiters in each TemplateElement.
+	walk(/** @type {TSESTree.Node} */ (ast), null, {
+		TemplateElement({ loc, tail }) {
+			loc.start.column -= 1;
+			loc.end.column += tail ? 1 : 2;
+		}
+	});
+
+	// Without separate delimiter tokens, the text "first" must not consume
+	// the identifier in ${first}.
+	const names = tokens.filter((token) => token.type.label === 'name');
+	expect(print(ast, ts(), { ...options, tokens: names }).map.mappings).toEqual(map.mappings);
+});
+
 test.each([
 	['class heritage', `class B extends function () {} {}`, '(function', 'function'],
 	['call of a dropped parenthesized expression', `(a || b)();`, '(a', 'a'],

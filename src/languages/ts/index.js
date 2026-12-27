@@ -1013,6 +1013,49 @@ export default (options = {}) => {
 		},
 
 		/**
+		 * @param {TSESTree.TemplateLiteral | TSESTree.TSTemplateLiteralType} node
+		 * @param {Context} context
+		 */
+		'TemplateLiteral|TSTemplateLiteralType': (node, context) => {
+			const { quasis } = node;
+			const expressions = node.type === 'TemplateLiteral' ? node.expressions : node.types;
+
+			// Espree and typescript-estree include the delimiters in each quasi, so
+			// the first one starts at the opening backtick. Acorn and Babel exclude them.
+			const first = quasis[0].loc?.start;
+			const includes_delimiters =
+				first && first.line === node.loc?.start.line && first.column === node.loc.start.column;
+
+			context.write('`');
+
+			for (let i = 0; i < quasis.length; i++) {
+				let quasi = quasis[i];
+
+				if (includes_delimiters && quasi.loc) {
+					const { start, end } = quasi.loc;
+					quasi = {
+						...quasi,
+						loc: {
+							start: { line: start.line, column: start.column + 1 },
+							end: { line: end.line, column: end.column - (quasi.tail ? 1 : 2) }
+						}
+					};
+				}
+
+				context.write(quasi.value.raw, quasi);
+				if (/\n/.test(quasi.value.raw)) context.multiline = true;
+
+				if (i < expressions.length) {
+					context.write('${');
+					context.visit(expressions[i]);
+					context.write('}');
+				}
+			}
+
+			context.write('`');
+		},
+
+		/**
 		 * @param {TSESTree.TSConstructSignatureDeclaration | TSESTree.TSCallSignatureDeclaration} node
 		 * @param {Context} context
 		 */
@@ -1871,28 +1914,7 @@ export default (options = {}) => {
 			context.visit(node.quasi);
 		},
 
-		TemplateLiteral(node, context) {
-			context.write('`');
-
-			const { quasis, expressions } = node;
-
-			for (let i = 0; i < expressions.length; i++) {
-				const raw = quasis[i].value.raw;
-
-				context.write(raw);
-				context.write('${');
-				context.visit(expressions[i]);
-				context.write('}');
-
-				if (/\n/.test(raw)) context.multiline = true;
-			}
-
-			const raw = quasis[quasis.length - 1].value.raw;
-
-			context.write(raw);
-			context.write('`');
-			if (/\n/.test(raw)) context.multiline = true;
-		},
+		TemplateLiteral: shared['TemplateLiteral|TSTemplateLiteralType'],
 
 		ThisExpression(node, context) {
 			context.write('this', node);
@@ -2140,24 +2162,7 @@ export default (options = {}) => {
 			}
 		},
 
-		TSTemplateLiteralType(node, context) {
-			context.write('`');
-			const { quasis, types } = node;
-			for (let i = 0; i < types.length; i++) {
-				const raw = quasis[i].value.raw;
-
-				context.write(raw);
-				context.write('${');
-				context.visit(types[i]);
-				context.write('}');
-
-				if (/\n/.test(raw)) context.multiline = true;
-			}
-			const raw = quasis[quasis.length - 1].value.raw;
-			context.write(raw);
-			context.write('`');
-			if (/\n/.test(raw)) context.multiline = true;
-		},
+		TSTemplateLiteralType: shared['TemplateLiteral|TSTemplateLiteralType'],
 
 		// @ts-expect-error not in TSESTree types
 		TSJSDocNullableType(node, context) {
