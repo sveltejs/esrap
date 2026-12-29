@@ -250,11 +250,16 @@ function write_comment(comment, context) {
 
 		// write the delimiters with the first and last lines, so that the content
 		// of a one-line comment can't be mistaken for a source token (e.g. `/* ( */`)
+		// (a separate context, so that the same goes for the other lines)
+		const text = new Context({});
+
 		for (let i = 0; i < lines.length; i += 1) {
-			if (i > 0) context.newline();
+			if (i > 0) text.newline();
 			const line = (i === 0 ? '/*' : '') + lines[i] + (i === lines.length - 1 ? '*/' : '');
-			context.write(line);
+			text.write(line);
 		}
+
+		context.append(text);
 
 		if (lines.length > 1) context.newline();
 	}
@@ -446,6 +451,112 @@ export default (options = {}) => {
 		}
 
 		return jsdoc_type_casts;
+	}
+
+	/**
+	 * Write the comments that are still pending before a closing `)`, which would otherwise be
+	 * printed after it. Returns true if they need the argument list to be multiline.
+	 * @param {Context} context
+	 * @param {boolean} has_args
+	 * @param {{ line: number, column: number } | null} from the end of whatever precedes the comments
+	 * @param {{ line: number, column: number } | null} to the end of the node, after the `)`
+	 * @returns {boolean}
+	 */
+	function flush_comments_before_close(context, has_args, from, to) {
+		let end = comment_index;
+		while (to && comments[end]?.loc && before(comments[end].loc.start, to)) end += 1;
+
+		const pending = comments.slice(comment_index, end);
+		comment_index = end;
+
+		// a line comment must end its line, and a comment on its own line should stay there
+		const multiline = pending.some(
+			(comment) => comment.type === 'Line' || (from !== null && comment.loc.start.line > from.line)
+		);
+
+		pending.forEach((comment, i) => {
+			if (has_args || i > 0) {
+				if (multiline) context.newline();
+				else context.space();
+			}
+
+			write_comment(comment, context);
+		});
+
+		return multiline;
+	}
+
+	/**
+	 * Write the parenthesized arguments of a call, `new` or `import()`
+	 * @param {Context} context
+	 * @param {TSESTree.Node[]} args
+	 * @param {{ line: number, column: number } | null} start the end of whatever precedes the `(`
+	 * @param {{ line: number, column: number } | null} end the end of the node, after the `)`
+	 * @param {boolean} [leave_comments] whether comments between arguments are left to the visitor of the next one
+	 */
+	function write_arguments(context, args, start, end, leave_comments = false) {
+		const open = context.new();
+		const join = context.new();
+
+		context.write('(');
+		context.append(open);
+
+		// if the final argument is multiline, it doesn't need to force all the
+		// other arguments to also be multiline
+		const child_context = context.new();
+		const final_context = context.new();
+
+		context.append(child_context);
+		context.append(final_context);
+
+		for (let i = 0; i < args.length; i += 1) {
+			const is_last = i === args.length - 1;
+			const context = is_last ? final_context : child_context;
+			const arg = args[i];
+
+			// special case — if final argument has a comment above it,
+			// we make the whole sequence multiline
+			if (
+				is_last &&
+				arg.loc &&
+				comments[comment_index] &&
+				comments[comment_index].loc &&
+				comments[comment_index].loc.start.line < arg.loc.start.line
+			) {
+				child_context.multiline = true;
+			}
+
+			context.visit(arg);
+
+			if (!is_last) context.write(',');
+
+			if (is_last || !leave_comments) {
+				const next = args[i + 1]?.loc?.start ?? end;
+				if (next) flush_trailing_comments(context, arg.loc?.end ?? null, next);
+			}
+
+			if (!is_last) context.append(join);
+		}
+
+		const from = args.length > 0 ? (args[args.length - 1].loc?.end ?? null) : start;
+
+		if (flush_comments_before_close(final_context, args.length > 0, from, end)) {
+			child_context.multiline = true;
+		}
+
+		context.multiline ||= child_context.multiline || final_context.multiline;
+
+		if (child_context.multiline) {
+			open.indent();
+			open.newline();
+			join.newline();
+			context.dedent();
+			context.newline();
+		} else {
+			join.write(' ');
+		}
+
+		context.write(')');
 	}
 
 	/**
@@ -699,63 +810,12 @@ export default (options = {}) => {
 
 			if (node.typeArguments) context.visit(node.typeArguments);
 
-			const open = context.new();
-			const join = context.new();
-
-			context.write('(');
-			context.append(open);
-
-			// if the final argument is multiline, it doesn't need to force all the
-			// other arguments to also be multiline
-			const child_context = context.new();
-			const final_context = context.new();
-
-			context.append(child_context);
-			context.append(final_context);
-
-			for (let i = 0; i < node.arguments.length; i += 1) {
-				const is_last = i === node.arguments.length - 1;
-				const context = is_last ? final_context : child_context;
-				const arg = node.arguments[i];
-
-				// special case — if final argument has a comment above it,
-				// we make the whole sequence multiline
-				if (
-					is_last &&
-					arg.loc &&
-					comments[comment_index] &&
-					comments[comment_index].loc &&
-					comments[comment_index].loc.start.line < arg.loc.start.line
-				) {
-					child_context.multiline = true;
-				}
-
-				context.visit(arg);
-
-				if (!is_last) context.write(',');
-
-				const next = is_last
-					? (node.loc?.end ?? null)
-					: (node.arguments[i + 1]?.loc?.start ?? null);
-
-				flush_trailing_comments(context, arg.loc?.end ?? null, next);
-
-				if (!is_last) context.append(join);
-			}
-
-			context.multiline ||= child_context.multiline || final_context.multiline;
-
-			if (child_context.multiline) {
-				open.indent();
-				open.newline();
-				join.newline();
-				context.dedent();
-				context.newline();
-			} else {
-				join.write(' ');
-			}
-
-			context.write(')');
+			write_arguments(
+				context,
+				node.arguments,
+				(node.typeArguments ?? node.callee).loc?.end ?? null,
+				node.loc?.end ?? null
+			);
 		},
 
 		/**
@@ -1557,22 +1617,17 @@ export default (options = {}) => {
 				context.write('.');
 				context.write(phase);
 			}
-			context.write('(');
-			context.visit(node.source);
-			//@ts-expect-error for some reason the types haven't been updated
-			if (node.arguments) {
-				//@ts-expect-error
-				for (let index = 0; index < node.arguments.length; index++) {
-					context.write(', ');
-					//@ts-expect-error
-					context.visit(node.arguments[index]);
-				}
-			}
-			if (node.options) {
-				context.write(', ');
-				context.visit(node.options);
-			}
-			context.write(')');
+
+			// the types haven't been updated for `arguments`
+			const { source, arguments: args, options } = /** @type {any} */ (node);
+
+			write_arguments(
+				context,
+				[source, ...(args ?? []), ...(options ? [options] : [])],
+				node.loc?.start ?? null,
+				node.loc?.end ?? null,
+				true
+			);
 		},
 
 		ImportSpecifier(node, context) {
