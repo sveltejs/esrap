@@ -2524,9 +2524,7 @@ export default (options = {}) => {
 
 		TSAsExpression(node, context) {
 			if (node.expression) {
-				const wrap =
-					EXPRESSIONS_PRECEDENCE[node.expression.type] < EXPRESSIONS_PRECEDENCE.TSAsExpression;
-				maybe_wrap(context, node.expression, wrap);
+				maybe_wrap(context, node.expression, cast_operand_needs_wrap(node.expression));
 			}
 			context.write(' as ');
 			context.visit(node.typeAnnotation);
@@ -2635,10 +2633,7 @@ export default (options = {}) => {
 
 		TSSatisfiesExpression(node, context) {
 			if (node.expression) {
-				const wrap =
-					EXPRESSIONS_PRECEDENCE[node.expression.type] <
-					EXPRESSIONS_PRECEDENCE.TSSatisfiesExpression;
-				maybe_wrap(context, node.expression, wrap);
+				maybe_wrap(context, node.expression, cast_operand_needs_wrap(node.expression));
 			}
 			context.write(' satisfies ');
 			context.visit(node.typeAnnotation);
@@ -2712,6 +2707,19 @@ function is_cast(node) {
 		node.type === 'TSSatisfiesExpression' ||
 		node.type === 'TSTypeAssertion'
 	);
+}
+
+/**
+ * `as` and `satisfies` have the precedence of a relational operator, so `a + b as T`
+ * is `(a + b) as T` but `a === b as T` is `a === (b as T)`
+ * @param {TSESTree.Expression} node
+ */
+function cast_operand_needs_wrap(node) {
+	if (node.type === 'BinaryExpression') {
+		return OPERATOR_PRECEDENCE[node.operator] < OPERATOR_PRECEDENCE['<'];
+	}
+
+	return EXPRESSIONS_PRECEDENCE[node.type] < EXPRESSIONS_PRECEDENCE.TSAsExpression;
 }
 
 /**
