@@ -1,0 +1,11 @@
+{
+  "version": 3,
+  "names": [],
+  "sources": [
+    "input.js"
+  ],
+  "sourcesContent": [
+    "class Foo {\n\t[key: string]: number;\n\treadonly [key: number]: number;\n\tstatic [key: string]: number;\n\tstatic readonly [key: number]: number;\n}\n"
+  ],
+  "mappings": "AAAA,MAAM,GAAG,CAAC,CAAC;CACV,CAAC,GAAG,EAAE,MAAM,CAAC,EAAE,MAAM,AAAC;CACtB,UAAU,GAAG,EAAE,MAAM,CAAC,EAAE,MAAM,AAAC;CAC/B,QAAQ,GAAG,EAAE,MAAM,CAAC,EAAE,MAAM,AAAC;CAC7B,iBAAiB,GAAG,EAAE,MAAM,CAAC,EAAE,MAAM,AAAC;AACvC,CAAC,AACD"
+}
