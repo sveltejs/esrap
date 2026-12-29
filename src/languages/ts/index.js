@@ -2863,10 +2863,14 @@ function visit_without_decorators(context, node) {
 /** @param {TSESTree.Node} node */
 function has_call_expression(node) {
 	while (node) {
-		if (node.type === 'CallExpression') {
+		if (node.type === 'CallExpression' || node.type === 'ImportExpression') {
 			return true;
 		} else if (node.type === 'MemberExpression') {
 			node = node.object;
+		} else if (node.type === 'TaggedTemplateExpression') {
+			node = node.tag;
+		} else if (node.type === 'TSNonNullExpression') {
+			node = node.expression;
 		} else {
 			return false;
 		}

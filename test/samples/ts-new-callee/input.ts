@@ -1,0 +1,10 @@
+new (import('a'))();
+new (import('a').b)();
+new (a())();
+new (a().b)();
+new (a()`b`)();
+new (a()!)();
+new (a()!.b)();
+new a.b();
+new a`b`();
+new a!();
