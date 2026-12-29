@@ -2722,11 +2722,15 @@ function is_cast(node) {
  * @param {TSESTree.Node} node
  */
 function is_negative_literal(node) {
+	if (node.type !== 'Literal') return false;
+
+	// `raw` is what gets printed, if there is one
+	if (node.raw) return node.raw[0] === '-';
+
 	return (
-		node.type === 'Literal' &&
-		(((typeof node.value === 'number' || typeof node.value === 'bigint') &&
+		((typeof node.value === 'number' || typeof node.value === 'bigint') &&
 			(node.value < 0 || Object.is(node.value, -0))) ||
-			('bigint' in node && node.bigint?.[0] === '-'))
+		('bigint' in node && node.bigint?.[0] === '-')
 	);
 }
 

@@ -59,3 +59,21 @@ for (const [name, language] of Object.entries({ ts, tsx })) {
 		}
 	}
 }
+
+test.each([
+	['-0', { value: 0, raw: '-0' }],
+	['-2', { raw: '-2' }],
+	['-2n', { value: null, raw: '-2n' }]
+])('uses the printed sign of a literal: %s', (printed, literal) => {
+	const argument = { type: 'Literal', ...literal };
+	const negation = { type: 'UnaryExpression', operator: '-', prefix: true, argument };
+	const power = {
+		type: 'BinaryExpression',
+		operator: '**',
+		left: argument,
+		right: { type: 'Literal', value: 3 }
+	};
+
+	expect(print(negation, ts()).code).toBe(`- ${printed}`);
+	expect(print(power, ts()).code).toBe(`(${printed}) ** 3`);
+});
