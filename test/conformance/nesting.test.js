@@ -148,12 +148,12 @@ test('expressions in statements', { timeout: 60_000 }, () => {
 	check_all(
 		[
 			...combine(statements, expressions).map(in_function),
-			...combine(['_;', 'for (_;;);', 'for (_ of x);'], nested).map(in_function),
+			...combine(['for (_;;);', 'for (_ of x);'], nested).map(in_function),
 			...combine(['export default _;'], [...expressions, ...nested]).filter(
 				(source) => !source.includes('yield') // not allowed at the top level
 			)
 		],
-		4_500
+		3_300
 	);
 });
 

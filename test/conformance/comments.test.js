@@ -1,6 +1,7 @@
 // @ts-check
 // Puts a comment before every token and checks that it's printed exactly once,
 // without changing what the program does
+/** @import * as acorn from 'acorn' */
 import { test } from 'vitest';
 import { print } from '../../src/index.js';
 import ts from '../../src/languages/ts/index.js';
@@ -18,6 +19,14 @@ const extra = [
 	'f(); g();',
 	'f(a, b); g();'
 ].map((source) => ({ name: 'extra', source, module: false }));
+
+/**
+ * Printing can change the order of comments and the indentation inside them
+ * @param {acorn.Comment[]} comments
+ */
+function get_contents(comments) {
+	return comments.map(({ type, value }) => type + value.replace(/\s+/g, ' ')).sort();
+}
 
 const inputs = [...extra, ...programs.filter(({ source }) => source.length <= 100)];
 
@@ -47,6 +56,9 @@ for (const [name, comment] of Object.entries({ block: '/*C*/', line: '//C\n' }))
 
 				if (!same(expected, normalize(ast))) continue; // the newline changed the meaning
 
+				const marker = comments.find((comment) => comment.start === start);
+				if (marker?.value !== 'C') continue; // it's part of another comment
+
 				checked += 1;
 
 				const { code } = print(ast, ts({ comments }));
@@ -56,9 +68,7 @@ for (const [name, comment] of Object.entries({ block: '/*C*/', line: '//C\n' }))
 				const result = check(expected, () => parse_acorn(code, module, { onComment: printed }));
 				const failure =
 					result.failure ??
-					(printed.length === comments.length
-						? null
-						: `${printed.length} comments instead of ${comments.length}`);
+					(same(get_contents(printed), get_contents(comments)) ? null : 'different comments');
 
 				if (failure) failures.push(`${failure}: ${JSON.stringify(input)}`);
 			}
