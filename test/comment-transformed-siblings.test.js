@@ -34,12 +34,13 @@ test('a block without a location does not discard the comments after it', () => 
 });
 
 test('a block without a location does not repeat the comments inside it', () => {
-	const { ast, comments } = acornParse('a();\n{ /* one */ } b(/* two */ c);');
+	const { ast, comments } = acornParse('a(); { /* one */ } b(/* two */ c);');
 	const [, block] = ast.body;
 	ast.body[1] = /** @type {any} */ ({ type: 'BlockStatement', body: [block] });
 
-	const { code } = print(ast, tsx({ comments }));
-	expect(acornParse(code).comments.map((comment) => comment.value)).toEqual([' one ', ' two ']);
+	expect(print(ast, tsx({ comments })).code).toBe(
+		'a();\n\n{\n\t{\n\t\t/* one */\n\t}\n}\n\nb(/* two */ c);'
+	);
 });
 
 test('a class field without a location keeps the comment next to its value', () => {
@@ -54,4 +55,43 @@ test('a class field without a location keeps the comment next to its value', () 
 	};
 
 	expect(print(ast, tsx({ comments })).code).toBe('class A {\n\t_a = b(); // comment\n\tc = 1;\n}');
+});
+
+test('a statement in a block without a location does not attract the comments after it', () => {
+	const { ast, comments } = acornParse('if (a) { b(); } if (c) { /* comment */ }');
+	ast.body[0] = /** @type {any} */ ({ type: 'BlockStatement', body: [ast.body[0]] });
+
+	expect(print(ast, tsx({ comments })).code).toBe(
+		'{\n\tif (a) {\n\t\tb();\n\t}\n}\n\nif (c) {\n\t/* comment */\n}'
+	);
+});
+
+test('a method does not attract the comments in a class field without a location', () => {
+	const { ast, comments } = acornParse('class A { a() {} #b = () => { /* comment */ }; }');
+	const { body } = /** @type {any} */ (ast.body[0]).body;
+	body[1] = {
+		type: 'PropertyDefinition',
+		static: false,
+		computed: false,
+		key: { type: 'Identifier', name: '_b' },
+		value: body[1].value
+	};
+
+	const { code } = print(ast, tsx({ comments }));
+	expect(code).toBe('class A {\n\ta() {}\n\n\t_b = () => {\n\t\t/* comment */\n\t};\n}');
+});
+
+test('a class field without a location or value keeps the comment next to its type', () => {
+	const { ast, comments } = acornParse('class A {\n\ta: any; // comment\n\tb = 1;\n}');
+	const { body } = /** @type {any} */ (ast.body[0]).body;
+	body[0] = {
+		type: 'PropertyDefinition',
+		static: false,
+		computed: false,
+		key: { type: 'Identifier', name: 'c' },
+		typeAnnotation: body[0].typeAnnotation,
+		value: null
+	};
+
+	expect(print(ast, tsx({ comments })).code).toBe('class A {\n\tc: any; // comment\n\tb = 1;\n}');
 });

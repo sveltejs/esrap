@@ -261,6 +261,28 @@ function write_comment(comment, context) {
 }
 
 /**
+ * Where a statement or class member starts in the source. If it was added
+ * by a transform, it can still contain nodes that have a location.
+ * @param {any} node
+ * @returns {{ line: number, column: number } | null}
+ */
+function get_source_start(node) {
+	if (!node) return null;
+	if (node.loc) return node.loc.start;
+
+	if (Array.isArray(node.body)) {
+		for (const child of node.body) {
+			const start = get_source_start(child);
+			if (start) return start;
+		}
+
+		return null;
+	}
+
+	return (node.key?.loc ?? node.typeAnnotation?.loc ?? node.value?.loc)?.start ?? null;
+}
+
+/**
  * Whether `node` is followed by the end of a tag or of the braces around it
  * @param {TSESTree.Node} node
  * @param {TSESTree.Node} parent
@@ -311,6 +333,12 @@ export default (options = {}) => {
 
 	/** How many times `comment_index` was set to the start of a body */
 	let located_bodies = 0;
+
+	/**
+	 * The start of whatever follows the current statement or class member
+	 * @type {{ line: number, column: number } | null}
+	 */
+	let comment_boundary = null;
 
 	/** @type {TSESTree.Node | null} */
 	let parent = null;
@@ -595,6 +623,16 @@ export default (options = {}) => {
 	function body(context, node) {
 		const previous_comment_index = comment_index;
 		const previous_located_bodies = located_bodies;
+		const previous_comment_boundary = comment_boundary;
+
+		// For each child, where the comments that belong to it end at the latest
+		const boundaries = new Array(node.body.length);
+		let boundary = node.loc?.end ?? comment_boundary;
+
+		for (let i = node.body.length - 1; i >= 0; i -= 1) {
+			boundaries[i] = boundary;
+			boundary = get_source_start(node.body[i]) ?? boundary;
+		}
 
 		reset_comment_index(node);
 
@@ -605,6 +643,8 @@ export default (options = {}) => {
 		for (let i = 0; i < node.body.length; i += 1) {
 			const child = node.body[i];
 			if (child.type === 'EmptyStatement') continue;
+
+			comment_boundary = boundaries[i];
 
 			const child_context = context.new();
 			child_context.visit(child);
@@ -619,16 +659,11 @@ export default (options = {}) => {
 
 			context.append(child_context);
 
-			// a class field added by a transform can have a value from the source
-			const end = (child.loc ?? /** @type {any} */ (child).value?.loc)?.end;
+			// a class field added by a transform can contain nodes from the source
+			const { loc, value, typeAnnotation, key } = /** @type {any} */ (child);
+			const end = (loc ?? (value ?? typeAnnotation ?? key)?.loc)?.end;
 
-			if (end && comment_index < comments.length) {
-				// statements added by a transform have no location
-				let j = i + 1;
-				while (j < node.body.length && !node.body[j].loc) j += 1;
-
-				flush_trailing_comments(context, end, node.body[j]?.loc?.start ?? node.loc?.end ?? null);
-			}
+			if (end) flush_trailing_comments(context, end, boundaries[i]);
 
 			prev_type = child.type;
 			prev_multiline = child_context.multiline;
@@ -646,6 +681,8 @@ export default (options = {}) => {
 			// this was added by a transform, the comments belong to whatever comes next
 			comment_index = previous_comment_index;
 		}
+
+		comment_boundary = previous_comment_boundary;
 	}
 
 	const shared = {
