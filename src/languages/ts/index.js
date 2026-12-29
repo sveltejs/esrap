@@ -659,6 +659,9 @@ export default (options = {}) => {
 			const state = context._enter();
 			body(context, node);
 			const empty = context.empty();
+
+			// nothing is printed, so this can't make the parent multiline
+			if (empty) context.multiline = false;
 			context._exit(state);
 
 			if (empty) {
@@ -1259,7 +1262,13 @@ export default (options = {}) => {
 			context._exit(state);
 
 			// the four extra characters are `? ` and `: `
-			if (multiline || measure(commands, before_consequent, 54) > 54) {
+			multiline ||= measure(commands, before_consequent, 54) > 54;
+
+			// these can only be mapped to tokens that aren't part of the branches
+			commands[before_consequent + 1] = context._token('? ');
+			commands[before_alternate + 1] = context._token(': ');
+
+			if (multiline) {
 				commands[before_consequent] = indent_newline;
 				commands[before_alternate] = newline;
 				context.multiline = true;
@@ -3176,9 +3185,11 @@ function handle_var_declaration(node, context, no_in = false) {
 		// each separator is two characters, one of which was already written
 		const max = 50 - (declarations.length - 1);
 		const wrap = multiline || measure(commands, start, max) > max;
+		const comma = context._token(',');
 
 		while (slot > 0) {
 			const previous = /** @type {number} */ (commands[slot]);
+			commands[slot - 1] = comma;
 			commands[slot] = wrap ? newline : ' ';
 			slot = previous;
 		}

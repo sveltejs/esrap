@@ -224,6 +224,20 @@ export class Context {
 	_slot(value = noop) {
 		return this._commands.push(value) - 1;
 	}
+
+	/**
+	 * Like `write`, but returns a command that can replace one that was written earlier
+	 * @internal
+	 * @param {string} content
+	 * @returns {Command}
+	 */
+	_token(content) {
+		if (!this.#tokens) return content;
+
+		const context = this.new();
+		context.write(content);
+		return context._commands;
+	}
 }
 
 /**

@@ -1,11 +1,29 @@
 /** @typedef {[generatedColumn: number, sourceIndex: number, originalLine: number, originalColumn: number]} Segment */
 
-const CHARS = new TextEncoder().encode(
-	'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+const CHARS = Uint8Array.from(
+	'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/',
+	(char) => char.charCodeAt(0)
 );
 
 /** The most bytes a segment can take up — a separator, the source, and three numbers */
 const MAX_SEGMENT_LENGTH = 23;
+
+/**
+ * @param {Uint8Array} bytes ASCII characters
+ */
+function decode(bytes) {
+	// not every environment has this, for example jsdom
+	if (typeof TextDecoder !== 'undefined') return new TextDecoder().decode(bytes);
+
+	let str = '';
+
+	// there's a limit to the number of arguments
+	for (let i = 0; i < bytes.length; i += 8192) {
+		str += String.fromCharCode(...bytes.subarray(i, i + 8192));
+	}
+
+	return str;
+}
 
 /**
  * Collects sourcemap mappings, either as a VLQ string or as an array of segments per line
@@ -98,7 +116,7 @@ export class Mappings {
 	}
 
 	finish() {
-		return this.#lines ?? new TextDecoder().decode(this.#bytes.subarray(0, this.#length));
+		return this.#lines ?? decode(this.#bytes.subarray(0, this.#length));
 	}
 
 	#reserve() {

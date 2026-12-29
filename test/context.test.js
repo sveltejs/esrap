@@ -1,6 +1,6 @@
 // @ts-check
 import { decode } from '@jridgewell/sourcemap-codec';
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { print } from '../src/index.js';
 import ts from '../src/languages/ts/index.js';
 import { acornParse } from './common.js';
@@ -124,4 +124,84 @@ test('maps locations on very long lines, and lines far down', () => {
 	]);
 
 	expect(decode(encoded.mappings)).toEqual(decoded.mappings);
+});
+
+test('omitting all members of a class does not make its parent multiline', () => {
+	const { ast } = acornParse('const a = [class { declare b: string; declare c: string; }];');
+	const { PropertyDefinition, ...rest } = /** @type {any} */ (ts());
+
+	/** @type {any} */
+	const visitors = {
+		...rest,
+		PropertyDefinition(/** @type {any} */ node, /** @type {Context} */ context) {
+			if (!node.declare) PropertyDefinition(node, context);
+		}
+	};
+
+	const { code } = print(ast, visitors);
+
+	expect(code).toBe('const a = [class {}];');
+});
+
+test('maps punctuation next to replaced nodes to its token', () => {
+	/**
+	 * @param {string} source
+	 * @param {(statement: any) => void} transform
+	 */
+	function columns(source, transform) {
+		/** @type {any[]} */
+		const tokens = [];
+		const { ast } = acornParse(source, { fileExtension: 'js', tokens });
+		transform(ast.body[0]);
+
+		const { code, map } = print(ast, ts(), { tokens, sourceMapEncodeMappings: false });
+
+		return [...code.matchAll(/[?:,]/g)].map(({ 0: char, index }) => [
+			char,
+			/** @type {any} */ (map.mappings)[0].findLast((/** @type {any} */ s) => s[0] === index)?.[3]
+		]);
+	}
+
+	expect(
+		columns('a ?  b :  c;', ({ expression }) => {
+			expression.alternate = id('x');
+		})
+	).toEqual([
+		['?', undefined],
+		[':', 7]
+	]);
+
+	expect(
+		columns('a  ?  b  :  c;', ({ expression }) => {
+			expression.consequent = id('x');
+			expression.alternate = id('y');
+		})
+	).toEqual([
+		['?', 3],
+		[':', undefined]
+	]);
+
+	expect(
+		columns('let a  , b;', ({ declarations }) => {
+			declarations[1] = { type: 'VariableDeclarator', id: id('x'), init: null };
+		})
+	).toEqual([[',', 7]]);
+});
+
+test('works without TextEncoder and TextDecoder', async () => {
+	const { ast } = acornParse('foo(bar);\n'.repeat(2000), { fileExtension: 'js' });
+	const expected = print(ast, ts()).map.mappings;
+	expect(expected.length).toBeGreaterThan(10000);
+
+	vi.stubGlobal('TextEncoder', undefined);
+	vi.stubGlobal('TextDecoder', undefined);
+	vi.resetModules();
+
+	try {
+		const { print } = await import('../src/index.js');
+		expect(print(ast, ts()).map.mappings).toBe(expected);
+	} finally {
+		vi.unstubAllGlobals();
+		vi.resetModules();
+	}
 });
