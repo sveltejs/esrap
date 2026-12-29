@@ -296,10 +296,22 @@ export default (options = {}) => {
 	 * @param {{ key: TSESTree.Node, computed: boolean }} node
 	 */
 	function visit_key(context, { key, computed }) {
-		// `{ -0: x }` is invalid, and `-0` and `0` are the same key
-		if (!computed && key.type === 'Literal' && Object.is(key.value, -0)) unsigned_zeros.add(key);
+		const { raw, value } = /** @type {any} */ (key);
+		const is_negative_zero =
+			!computed &&
+			key.type === 'Literal' &&
+			typeof value !== 'string' &&
+			Object.is(Number(raw ?? value), -0);
 
-		context.visit(key);
+		// `{ -0: x }` is invalid, and `-0` and `0` are the same key
+		if (is_negative_zero) unsigned_zeros.add(key);
+
+		try {
+			context.visit(key);
+		} finally {
+			// the same node could also be used as a value
+			if (is_negative_zero) unsigned_zeros.delete(key);
+		}
 	}
 
 	/**
@@ -1619,11 +1631,11 @@ export default (options = {}) => {
 						? `${bigint}n`
 						: typeof node.value === 'string'
 							? quote(node.value, quote_char)
-							: Object.is(node.value, -0) && !unsigned_zeros.has(node)
+							: Object.is(node.value, -0)
 								? '-0'
 								: String(node.value));
 
-			context.write(value, node);
+			context.write(unsigned_zeros.has(node) ? '0' : value, node);
 		},
 
 		LogicalExpression: shared['BinaryExpression|LogicalExpression'],
