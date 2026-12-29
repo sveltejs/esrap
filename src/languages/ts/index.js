@@ -300,6 +300,7 @@ export default (options = {}) => {
 
 	const comments = options.comments ?? [];
 	const parenthesized_sequences = new Set();
+	const infer_type_parameters = new Set();
 
 	let comment_index = 0;
 
@@ -2298,7 +2299,11 @@ export default (options = {}) => {
 
 			if (node.constraint) {
 				context.write(' extends ');
-				context.visit(node.constraint);
+				maybe_wrap(
+					context,
+					node.constraint,
+					infer_type_parameters.has(node) && extends_type_needs_wrap(node.constraint)
+				);
 			}
 
 			if (node.default) {
@@ -2475,7 +2480,9 @@ export default (options = {}) => {
 
 		TSInferType(node, context) {
 			context.write('infer ');
+			infer_type_parameters.add(node.typeParameter);
 			context.visit(node.typeParameter);
+			infer_type_parameters.delete(node.typeParameter);
 		},
 
 		TSLiteralType(node, context) {
