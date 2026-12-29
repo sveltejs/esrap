@@ -22,6 +22,7 @@ const cast_right = count < (limit as Amount);
 const cast_nested_shift = (count as Amount) < (limit as Amount) >> 1;
 const satisfies_nested_add = count > (limit satisfies Amount) + 1;
 const cast_nested_multiply = count + (limit as Amount) * 2;
+const generic_cast_right_shift = (count as Amount) << ((limit as NonNullable<Amount>));
 const generic_cast_left_shift = 1 << ((limit as NonNullable<Amount>) - 1);
 const generic_cast_member_shift = 1 << ((identity as NonNullable<typeof identity>).length + 1);
 const generic_right = count >> identity<number>;
@@ -54,6 +55,7 @@ const results = [
 	cast_nested_shift,
 	satisfies_nested_add,
 	cast_nested_multiply,
+	generic_cast_right_shift,
 	generic_cast_left_shift,
 	generic_cast_member_shift,
 	generic_right,

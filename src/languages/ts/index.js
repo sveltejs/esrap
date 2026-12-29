@@ -643,7 +643,15 @@ export default (options = {}) => {
 
 			context.write(` ${node.operator} `);
 
+			// TypeScript takes the first `<` in `a << (b as T<U>)` to be the start of type arguments
+			const wrap_twice =
+				node.operator === '<<' &&
+				(node.right.type === 'TSAsExpression' || node.right.type === 'TSSatisfiesExpression') &&
+				can_contain_type_arguments(node.right.typeAnnotation);
+
+			if (wrap_twice) context.write('(');
 			maybe_wrap(context, node.right, operand_needs_wrap(node.right, node, true));
+			if (wrap_twice) context.write(')');
 		},
 
 		/**
@@ -2782,6 +2790,15 @@ function operand_needs_wrap(node, parent, is_right) {
 }
 
 /**
+ * Whether a type can contain type arguments. Only rules out the simple cases
+ * @param {TSESTree.TypeNode} type
+ */
+function can_contain_type_arguments(type) {
+	if (type.type === 'TSTypeReference') return !!type.typeArguments;
+	return !/Keyword$|^TS(Literal|This)Type$/.test(type.type);
+}
+
+/**
  * Whether printing `node` would start with a cast or an instantiation expression between parentheses
  * @param {TSESTree.Node} node
  * @returns {boolean}
@@ -2849,12 +2866,7 @@ function ends_with_type_arguments(node) {
  */
 function maybe_wrap(context, node, wrap) {
 	if (wrap) {
-		// parentheses the source doesn't have map to the expression they wrap
-		if (node.loc) context.location(node.loc.start.line, node.loc.start.column);
-		context.write('(');
-		context.visit(node);
-		context.write(')');
-		if (node.loc) context.location(node.loc.end.line, node.loc.end.column);
+		context.wrap(node);
 	} else {
 		context.visit(node);
 	}

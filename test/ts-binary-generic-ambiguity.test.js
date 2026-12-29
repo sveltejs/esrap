@@ -36,3 +36,19 @@ for (const [name, language] of Object.entries({ ts, tsx })) {
 		});
 	}
 }
+
+test('added parentheses do not take the place of those of a callee', () => {
+	const source = 'const n = (read ?? fallback)() as number + 1;';
+	/** @type {any[]} */
+	const tokens = [];
+	const { ast } = acornParse(source, { tokens });
+	const { code, map } = print(ast, ts(), { tokens, sourceMapEncodeMappings: false });
+
+	expect(code).toBe('const n = ((read ?? fallback)() as number) + 1;');
+
+	const mappings = /** @type {any} */ (map.mappings)[0];
+	const call = code.indexOf('()');
+	const source_call = source.indexOf('()');
+	expect(mappings).toContainEqual([call, 0, 0, source_call]);
+	expect(mappings).toContainEqual([call + 1, 0, 0, source_call + 1]);
+});
