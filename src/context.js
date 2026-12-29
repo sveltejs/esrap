@@ -150,12 +150,12 @@ export class Context {
 	}
 
 	/**
-	 * Whether there are parentheses around `node` in the source, if `tokens` were passed to `print`
+	 * The token before `node` in the source, or `null` if no `tokens` were passed to `print`
 	 * @param {BaseNode} node
-	 * @returns {boolean | null}
+	 * @returns {string | undefined | null}
 	 */
-	is_parenthesized(node) {
-		return this.#tokens && !!this.#tokens.parentheses(node);
+	token_before(node) {
+		return this.#tokens && node.loc ? this.#tokens.before(node.loc.start) : null;
 	}
 }
 

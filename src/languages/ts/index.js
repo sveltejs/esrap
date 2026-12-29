@@ -2886,26 +2886,16 @@ function is_mislabelled_class_declaration(context, node) {
 		return false;
 	}
 
-	const is_parenthesized = context.is_parenthesized(d);
-	if (is_parenthesized !== null) return !is_parenthesized;
+	const previous = context.token_before(d);
+	if (previous !== null) return previous === 'default';
 
-	const { start, end } = node.loc;
-
-	// there is nothing after the class
-	if (!before(d.loc.end, end)) return true;
-
-	const offset =
-		d.loc.start.line === start.line ? d.loc.start.column - start.column : Number.POSITIVE_INFINITY;
-
-	// there is no space for a `(`
-	if (offset <= 'export default '.length) return true;
-
-	// there is a single character after the class. That's a `)` in `export default (@dec class A {})`,
-	// but more likely to be a `;` otherwise
-	return (
-		end.line === d.loc.end.line &&
-		end.column === d.loc.end.column + 1 &&
-		offset !== 'export default ('.length
+	// If there is something after the class, it's either a `)` or a `;`. We assume the former only
+	// if there is exactly enough space for a `(`, since an unnecessary binding is almost always
+	// harmless while a missing one is not
+	return !(
+		before(d.loc.end, node.loc.end) &&
+		d.loc.start.line === node.loc.start.line &&
+		d.loc.start.column === node.loc.start.column + 'export default ('.length
 	);
 }
 
