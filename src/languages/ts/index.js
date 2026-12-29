@@ -2,7 +2,7 @@
 /** @import { BaseNode, Visitors } from '../../types.js' */
 /** @import { TSOptions, BaseComment } from '../types.js' */
 import { Context } from 'esrap';
-import { indent, indent_newline, margin_newline, measure, newline } from '../../context.js';
+import { margin_newline, newline, noop, register } from '../../context.js';
 
 // Keep the public type parser-independent while checking all expression kinds.
 /**
@@ -488,24 +488,20 @@ export default (options = {}) => {
 	 * @param {boolean} pad
 	 */
 	function sequence(context, nodes, until, pad, separator = ',', trailing_newline = true) {
-		const commands = context._commands;
-		const open = context._slot();
+		const scopes = [];
 
 		let multiline = false;
-		let prev_multiline = false;
 
-		// The whitespace between nodes can only be determined once they've all been visited.
-		// Until then, each slot refers to the previous one — the lowest bit is whether the
-		// slot includes a margin, the rest is the index of the previous slot
-		let slot = 0;
+		// only the length of the nodes matters, and only up to the maximum
+		let length = nodes.length - 1;
+
+		context.indent();
 
 		for (let i = 0; i < nodes.length; i += 1) {
 			const child = nodes[i];
 			const is_last = i === nodes.length - 1;
 
-			if (child && i > 0) slot = context._slot(slot << 1);
-
-			const state = context._enter();
+			const scope = context._enter();
 			if (child) context.visit(child);
 
 			const child_multiline = context.multiline;
@@ -518,34 +514,35 @@ export default (options = {}) => {
 			flush_trailing_comments(context, child?.loc?.end || null, next);
 
 			multiline ||= context.multiline;
-			context._exit(state);
+			context._exit(scope);
 
-			if (
-				prev_multiline &&
-				child_multiline &&
-				!(has_object_or_array_value(nodes[i - 1]) && has_object_or_array_value(child))
-			) {
-				/** @type {number} */ (commands[slot]) |= 1;
-			}
-
-			prev_multiline = child_multiline;
+			if (!multiline) length += context._size(scope, 60);
+			scope.multiline = child_multiline;
+			scopes.push(scope);
 		}
 
-		// only the length of the nodes matters, and only up to the maximum
-		const length = multiline ? 0 : measure(commands, open, 60) + nodes.length - 1;
 		multiline ||= length > 60;
 
-		if (multiline) {
-			commands[open] = indent_newline;
-			context.multiline = true;
-		} else if (pad && length > 0) {
-			commands[open] = ' ';
-		}
+		if (multiline) context.multiline = true;
+		else context._dedent(scopes);
 
-		while (slot > 0) {
-			const value = /** @type {number} */ (commands[slot]);
-			commands[slot] = multiline ? (value & 1 ? margin_newline : newline) : ' ';
-			slot = value >> 1;
+		for (let i = 0; i < nodes.length; i += 1) {
+			/** @type {string | number} */
+			let before = noop;
+
+			if (multiline) {
+				const has_margin =
+					i > 0 &&
+					scopes[i - 1].multiline &&
+					scopes[i].multiline &&
+					!(has_object_or_array_value(nodes[i - 1]) && has_object_or_array_value(nodes[i]));
+
+				if (i === 0 || nodes[i]) before = has_margin ? margin_newline : newline;
+			} else if (i > 0 ? nodes[i] : pad && length > 0) {
+				before = ' ';
+			}
+
+			context._put(scopes[i], before);
 		}
 
 		flush_comments_until(context, nodes[nodes.length - 1]?.loc?.end ?? null, until, false);
@@ -575,15 +572,17 @@ export default (options = {}) => {
 			const child = node.body[i];
 			if (child.type === 'EmptyStatement') continue;
 
-			const slot = prev_type === null ? -1 : context._slot();
-			const state = context._enter();
+			const scope = context._enter();
 			context.visit(child);
-			const { multiline } = context;
-			context._exit(state);
+			context._exit(scope);
 
-			if (slot !== -1) {
-				context._commands[slot] =
-					multiline || prev_multiline || child.type !== prev_type ? margin_newline : newline;
+			const { multiline } = scope;
+
+			if (prev_type === null) {
+				context._put(scope);
+			} else {
+				const has_margin = multiline || prev_multiline || child.type !== prev_type;
+				context._put(scope, has_margin ? margin_newline : newline);
 				context.multiline = true;
 			}
 
@@ -652,22 +651,16 @@ export default (options = {}) => {
 		'BlockStatement|ClassBody': (node, context) => {
 			token(context, '{', node);
 
-			const slot = context._slot();
-			const state = context._enter();
+			context.indent();
+			const scope = context._enter();
 			body(context, node);
 			const empty = context.empty();
 
-			// nothing is printed, so this can't make the parent multiline
-			if (empty) context.multiline = false;
-			context._exit(state);
+			context._exit(scope, empty);
 
-			if (empty) {
-				context._commands.length = slot;
-			} else {
-				context._commands[slot] = indent_newline;
-				context.dedent();
-				context.newline();
-			}
+			if (!empty) context._put(scope, newline);
+			context.dedent();
+			if (!empty) context.newline();
 
 			if (node.loc) {
 				const { line, column } = node.loc.end;
@@ -706,37 +699,30 @@ export default (options = {}) => {
 
 			context.write('(');
 
-			const commands = context._commands;
 			const args = node.arguments;
 			const last = args.length - 1;
-			const open = context._slot();
+			const scopes = [];
 
 			// if the final argument is multiline, it doesn't need to force all the
 			// other arguments to also be multiline
 			let multiline = false;
 
-			// The whitespace between arguments can only be determined once all but the final
-			// one have been visited. Until then, each slot is the index of the previous one
-			let slot = 0;
+			context.indent();
 
-			if (last > 0) {
-				const state = context._enter();
+			for (let i = 0; i < last; i += 1) {
+				const arg = args[i];
+				const scope = context._enter();
 
-				for (let i = 0; i < last; i += 1) {
-					const arg = args[i];
-					context.visit(arg);
-					context.write(',');
+				context.visit(arg);
+				context.write(',');
 
-					flush_trailing_comments(context, arg.loc?.end ?? null, args[i + 1]?.loc?.start ?? null);
+				flush_trailing_comments(context, arg.loc?.end ?? null, args[i + 1]?.loc?.start ?? null);
 
-					slot = context._slot(slot);
+				context._exit(scope);
 
-					// a trailing comment that ends with a newline makes the arguments multiline
-					context._exit(context._enter());
-				}
-
-				({ multiline } = context);
-				context._exit(state);
+				// a trailing comment that ends with a newline makes the arguments multiline
+				multiline ||= scope.multiline || scope.has_newline;
+				scopes.push(scope);
 			}
 
 			if (last >= 0) {
@@ -749,20 +735,22 @@ export default (options = {}) => {
 					multiline = true;
 				}
 
-				const state = context._enter();
+				if (!multiline) context._dedent(scopes);
+
+				const scope = context._enter();
 				context.visit(arg);
 				flush_trailing_comments(context, arg.loc?.end ?? null, node.loc?.end ?? null);
-				context._exit(state);
+				context._exit(scope);
+				scopes.push(scope);
+			} else {
+				context.dedent();
 			}
 
-			while (slot > 0) {
-				const previous = /** @type {number} */ (commands[slot]);
-				commands[slot] = multiline ? newline : ' ';
-				slot = previous;
+			for (let i = 0; i <= last; i += 1) {
+				context._put(scopes[i], multiline ? newline : i > 0 ? ' ' : noop);
 			}
 
 			if (multiline) {
-				commands[open] = indent_newline;
 				context.dedent();
 				context.newline();
 			}
@@ -1123,7 +1111,8 @@ export default (options = {}) => {
 			parent = node;
 
 			try {
-				visit(node);
+				// @ts-expect-error a `Printer` passes the visitor itself, which needs the context
+				visit(node, context);
 			} finally {
 				parent = previous;
 			}
@@ -1238,38 +1227,32 @@ export default (options = {}) => {
 				EXPRESSIONS_PRECEDENCE[node.test.type] <= EXPRESSIONS_PRECEDENCE.ConditionalExpression;
 			maybe_wrap(context, node.test, wrap);
 
-			const commands = context._commands;
-
 			// TODO flush comments here, rather than in visitors
 
-			const before_consequent = context._slot();
-			commands.push('? ');
-			let state = context._enter();
+			context.indent();
+
+			const consequent = context._enter();
 			context.visit(node.consequent);
-			let { multiline } = context;
-			context._exit(state);
+			context._exit(consequent);
 
-			const before_alternate = context._slot();
-			commands.push(': ');
-			state = context._enter();
+			const alternate = context._enter();
 			context.visit(node.alternate);
-			multiline ||= context.multiline;
-			context._exit(state);
+			context._exit(alternate);
 
-			// the four extra characters are `? ` and `: `
-			multiline ||= measure(commands, before_consequent, 54) > 54;
-
-			// these can only be mapped to tokens that aren't part of the branches
-			commands[before_consequent + 1] = context._token('? ');
-			commands[before_alternate + 1] = context._token(': ');
+			const multiline =
+				consequent.multiline ||
+				alternate.multiline ||
+				context._size(consequent, 50) + context._size(alternate, 50) > 50;
 
 			if (multiline) {
-				commands[before_consequent] = indent_newline;
-				commands[before_alternate] = newline;
+				context._put(consequent, newline, '? ');
+				context._put(alternate, newline, ': ');
 				context.multiline = true;
 				context.dedent();
 			} else {
-				commands[before_consequent] = commands[before_alternate] = ' ';
+				context._dedent([consequent, alternate]);
+				context._put(consequent, ' ? ');
+				context._put(alternate, ' : ');
 			}
 		},
 
@@ -2690,7 +2673,7 @@ export default (options = {}) => {
 	};
 
 	// Accept compatible ASTs from other parsers at the public boundary.
-	return /** @type {Visitors<BaseNode>} */ (visitors);
+	return register(/** @type {Visitors<BaseNode>} */ (visitors));
 };
 
 /** @satisfies {Visitors} */
@@ -3107,6 +3090,20 @@ function handle_var_declarator(node, context, no_in) {
  * @param {string} [type]
  */
 function has_preceding_decorator(node, type = node.type) {
+	switch (type) {
+		// not required, but most nodes are one of these, and looking for a property that
+		// doesn't exist on nodes of various types is slow
+		case 'BinaryExpression':
+		case 'BlockStatement':
+		case 'CallExpression':
+		case 'ExpressionStatement':
+		case 'Literal':
+		case 'MemberExpression':
+		case 'TSTypeAnnotation':
+		case 'TSTypeReference':
+			return false;
+	}
+
 	if (type === 'ExportNamedDeclaration' || type === 'ExportDefaultDeclaration') {
 		// the declaration's decorators are printed before `export`, whichever
 		// side of it they were written on
@@ -3145,10 +3142,9 @@ function write_for_head_declaration(node, context, no_in = false) {
  * @param {boolean} [no_in]
  */
 function handle_var_declaration(node, context, no_in = false) {
-	const commands = context._commands;
 	const { declarations } = node;
-	const start = commands.length;
-	const state = context._enter();
+	const last = declarations.length - 1;
+	const scopes = [];
 
 	if (node.declare) {
 		token(context, 'declare', node);
@@ -3159,41 +3155,35 @@ function handle_var_declaration(node, context, no_in = false) {
 	}
 	context.write(' ');
 
-	const open = context._slot();
+	let multiline = false;
 
-	// Each slot is the index of the previous one, until we know whether to use newlines
-	let slot = 0;
+	// each separator is two characters
+	let length = (node.declare ? 9 : 1) + node.kind.length + last * 2;
 
-	for (let i = 0; i < declarations.length; i += 1) {
-		if (i > 0) {
-			commands.push(',');
-			slot = context._slot(slot);
-		}
+	// a lone declarator is never moved
+	if (last > 0) context.indent();
 
+	for (let i = 0; i <= last; i += 1) {
+		const scope = context._enter();
 		handle_var_declarator(declarations[i], context, no_in);
+		context._exit(scope);
+
+		multiline ||= scope.multiline || (i < last && scope.has_newline);
+		if (!multiline) length += context._size(scope, 50);
+		scopes.push(scope);
 	}
 
-	const { multiline } = context;
-	context._exit(state);
+	multiline ||= length > 50;
+	if (last > 0 && !multiline) context._dedent(scopes);
 
-	if (declarations.length > 1) {
-		// each separator is two characters, one of which was already written
-		const max = 50 - (declarations.length - 1);
-		const wrap = multiline || measure(commands, start, max) > max;
-		const comma = context._token(',');
+	for (let i = 0; i <= last; i += 1) {
+		if (i === 0) context._put(scopes[i]);
+		else context._put(scopes[i], ',', multiline ? newline : ' ');
+	}
 
-		while (slot > 0) {
-			const previous = /** @type {number} */ (commands[slot]);
-			commands[slot - 1] = comma;
-			commands[slot] = wrap ? newline : ' ';
-			slot = previous;
-		}
-
-		if (wrap) {
-			commands[open] = indent;
-			context.multiline = true;
-			context.dedent();
-		}
+	if (last > 0 && multiline) {
+		context.multiline = true;
+		context.dedent();
 	}
 }
 

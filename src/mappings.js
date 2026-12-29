@@ -29,9 +29,6 @@ function decode(bytes) {
  * Collects sourcemap mappings, either as a VLQ string or as an array of segments per line
  */
 export class Mappings {
-	/** The position in the generated code */
-	#column = 0;
-
 	/** The previous segment */
 	#prev_generated = 0;
 	#prev_line = 0;
@@ -51,38 +48,28 @@ export class Mappings {
 		this.#lines = encode ? null : [[]];
 	}
 
-	/**
-	 * Move past some generated code
-	 * @param {string} code
-	 */
-	advance(code) {
-		let start = 0;
-		let end;
+	/** Move to the next line of the generated code */
+	newline() {
+		this.#reserve();
+		this.#bytes[this.#length++] = 59; // ;
+		this.#lines?.push([]);
 
-		while ((end = code.indexOf('\n', start)) !== -1) {
-			this.#reserve();
-			this.#bytes[this.#length++] = 59; // ;
-			this.#lines?.push([]);
-
-			this.#has_segment = false;
-			this.#prev_generated = this.#column = 0;
-			start = end + 1;
-		}
-
-		this.#column += code.length - start;
+		this.#has_segment = false;
+		this.#prev_generated = 0;
 	}
 
 	/**
-	 * Map the current position to a location in the source
+	 * Map a column on the current line to a location in the source
+	 * @param {number} generated
 	 * @param {number} line one-based
 	 * @param {number} column
 	 */
-	add(line, column) {
+	add(generated, line, column) {
 		line -= 1;
 
 		if (this.#has_segment) {
 			if (
-				this.#prev_generated === this.#column &&
+				this.#prev_generated === generated &&
 				this.#prev_line === line &&
 				this.#prev_column === column
 			) {
@@ -92,27 +79,20 @@ export class Mappings {
 
 		if (this.#lines) {
 			// source index is always zero
-			this.#lines[this.#lines.length - 1].push([this.#column, 0, line, column]);
+			this.#lines[this.#lines.length - 1].push([generated, 0, line, column]);
 		} else {
 			this.#reserve();
 			if (this.#has_segment) this.#bytes[this.#length++] = 44; // ,
-			this.#write(this.#column - this.#prev_generated);
+			this.#write(generated - this.#prev_generated);
 			this.#write(0);
 			this.#write(line - this.#prev_line);
 			this.#write(column - this.#prev_column);
 		}
 
 		this.#has_segment = true;
-		this.#prev_generated = this.#column;
+		this.#prev_generated = generated;
 		this.#prev_line = line;
 		this.#prev_column = column;
-	}
-
-	/** @param {number[]} locations alternating lines and columns */
-	add_all(locations) {
-		for (let i = 0; i < locations.length; i += 2) {
-			this.add(locations[i], locations[i + 1]);
-		}
 	}
 
 	finish() {

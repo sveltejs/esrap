@@ -1,4 +1,5 @@
 // @ts-check
+import fs from 'node:fs';
 import { decode } from '@jridgewell/sourcemap-codec';
 import { expect, test, vi } from 'vitest';
 import { print } from '../src/index.js';
@@ -269,3 +270,66 @@ test.each(['before', 'after'])(
 		expect(print(/** @type {any} */ (wrapper), visitors).code).toBe(source);
 	}
 );
+
+test('built-in visitors print the same whether or not they are printed directly', () => {
+	const samples = new URL('./samples/', import.meta.url);
+	let count = 0;
+
+	for (const sample of fs.readdirSync(samples)) {
+		for (const extension of /** @type {const} */ (['js', 'ts'])) {
+			const file = new URL(`${sample}/input.${extension}`, samples);
+			if (!fs.existsSync(file)) continue;
+
+			/** @type {any} */
+			let parsed;
+
+			try {
+				parsed = acornParse(fs.readFileSync(file, 'utf8'), { fileExtension: extension });
+			} catch {
+				continue; // not supported by this parser
+			}
+
+			const { ast, comments } = parsed;
+			const direct = print(ast, ts({ comments }));
+			const collected = print(ast, { ...ts({ comments }) });
+
+			expect(collected.code, sample).toBe(direct.code);
+			expect(collected.map.mappings, sample).toBe(direct.map.mappings);
+			count += 1;
+		}
+	}
+
+	expect(count).toBeGreaterThan(50);
+});
+
+test('built-in visitors can be changed in place', () => {
+	const { ast } = acornParse('a = [b];', { fileExtension: 'js' });
+
+	/** @type {any} */
+	const visitors = ts();
+
+	visitors.Identifier = (/** @type {any} */ node, /** @type {Context} */ context) => {
+		const child = context.new();
+		child.write(node.name.toUpperCase());
+		context.append(child);
+	};
+
+	expect(print(ast, visitors).code).toBe('A = [B];');
+});
+
+test.each([
+	['call', 'foo(a, bar(b // c\n).d, e);'],
+	['array', '[bar(b // c\n).d, bar(e), bar(f // g\n).h];'],
+	['conditional', 'a ? bar(b // c\n).d : bar(e // f\n).g;'],
+	['declarations', 'let a = bar(b // c\n).d, e = 1;'],
+	['nested', 'foo([a, [bar(b // c\n).d, "\\\n\t\t\t"]], e);']
+])('a comment does not indent the code after it (%s)', (_, source) => {
+	const { ast, comments } = acornParse(`{ ${source} }`, { fileExtension: 'js' });
+
+	const direct = print(ast, ts({ comments }));
+	const collected = print(ast, { ...ts({ comments }) });
+
+	expect(direct.code).toMatch(/\n\t\)\./);
+	expect(collected.code).toBe(direct.code);
+	expect(collected.map.mappings).toBe(direct.map.mappings);
+});

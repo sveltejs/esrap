@@ -1,6 +1,7 @@
 /** @import { TSESTree } from '@typescript-eslint/types' */
 /** @import { BaseNode, Visitors } from '../../types.js' */
 /** @import { TSOptions } from '../types.js' */
+import { register } from '../../context.js';
 import ts from '../ts/index.js';
 
 /**
@@ -159,5 +160,5 @@ export default (options) => {
 	};
 
 	// Accept compatible ASTs from other parsers at the public boundary.
-	return /** @type {Visitors<BaseNode>} */ (visitors);
+	return register(/** @type {Visitors<BaseNode>} */ (visitors));
 };
