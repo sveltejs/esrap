@@ -289,6 +289,31 @@ export default (options = {}) => {
 	/** @type {TSESTree.Node | null} */
 	let parent = null;
 
+	const unsigned_zeros = new Set();
+
+	/**
+	 * @param {Context} context
+	 * @param {{ key: TSESTree.Node, computed: boolean }} node
+	 */
+	function visit_key(context, { key, computed }) {
+		const { raw, value } = /** @type {any} */ (key);
+		const is_negative_zero =
+			!computed &&
+			key.type === 'Literal' &&
+			typeof value !== 'string' &&
+			Object.is(Number(raw || value), -0);
+
+		// `{ -0: x }` is invalid, and `-0` and `0` are the same key
+		if (is_negative_zero) unsigned_zeros.add(key);
+
+		try {
+			context.visit(key);
+		} finally {
+			// the same node could also be used as a value
+			if (is_negative_zero) unsigned_zeros.delete(key);
+		}
+	}
+
 	/**
 	 * Write additional comments for a node
 	 * @param {Context} context
@@ -892,7 +917,7 @@ export default (options = {}) => {
 			if (node.value.generator) context.write('*');
 
 			if (node.computed) context.write('[');
-			context.visit(node.key);
+			visit_key(context, node);
 			if (node.computed) context.write(']');
 
 			// optional method (`m?()`)
@@ -967,10 +992,10 @@ export default (options = {}) => {
 
 			if (node.computed) {
 				context.write('[');
-				context.visit(node.key);
+				visit_key(context, node);
 				context.write(']');
 			} else {
-				context.visit(node.key);
+				visit_key(context, node);
 			}
 
 			// `x?: T` (optional) / `x!: T` (definite assignment)
@@ -1606,9 +1631,11 @@ export default (options = {}) => {
 						? `${bigint}n`
 						: typeof node.value === 'string'
 							? quote(node.value, quote_char)
-							: String(node.value));
+							: Object.is(node.value, -0)
+								? '-0'
+								: String(node.value));
 
-			context.write(value, node);
+			context.write(unsigned_zeros.has(node) ? '0' : value, node);
 		},
 
 		LogicalExpression: shared['BinaryExpression|LogicalExpression'],
@@ -1717,7 +1744,7 @@ export default (options = {}) => {
 				if (node.value.async) context.write('async ');
 				if (node.value.generator) context.write('*');
 				if (node.computed) context.write('[');
-				context.visit(node.key);
+				visit_key(context, node);
 				if (node.computed) context.write(']');
 				if (node.value.typeParameters) context.visit(node.value.typeParameters);
 				track_bindings(node.value.params);
@@ -1752,7 +1779,7 @@ export default (options = {}) => {
 						// The key can share the value's location; don't consume its cast here.
 						context.write(node.key.name, node.key);
 					} else {
-						context.visit(node.key);
+						visit_key(context, node);
 					}
 					if (node.computed) context.write(']');
 				}
@@ -1945,7 +1972,8 @@ export default (options = {}) => {
 				((node.argument.type === 'UnaryExpression' && node.argument.operator === node.operator) ||
 					(node.argument.type === 'UpdateExpression' &&
 						node.argument.prefix &&
-						node.argument.operator[0] === node.operator))
+						node.argument.operator[0] === node.operator) ||
+					(node.operator === '-' && is_negative_literal(node.argument)))
 			) {
 				context.write(' ');
 			}
@@ -2119,7 +2147,7 @@ export default (options = {}) => {
 		TSPropertySignature(node, context) {
 			if (node.readonly) context.write('readonly ');
 			if (node.computed) context.write('[');
-			context.visit(node.key);
+			visit_key(context, node);
 			if (node.computed) context.write(']');
 			if (node.optional) context.write('?');
 			if (node.typeAnnotation) context.visit(node.typeAnnotation);
@@ -2381,7 +2409,7 @@ export default (options = {}) => {
 			}
 
 			if (node.computed) context.write('[');
-			context.visit(node.key);
+			visit_key(context, node);
 			if (node.computed) context.write(']');
 			if (node.optional) context.write('?');
 
@@ -2715,6 +2743,23 @@ function is_cast(node) {
 }
 
 /**
+ * Generated literals can include the sign instead of a separate UnaryExpression.
+ * @param {TSESTree.Node} node
+ */
+function is_negative_literal(node) {
+	if (node.type !== 'Literal') return false;
+
+	// `raw` is what gets printed, if there is one
+	if (node.raw) return node.raw[0] === '-';
+
+	return (
+		((typeof node.value === 'number' || typeof node.value === 'bigint') &&
+			(node.value < 0 || Object.is(node.value, -0))) ||
+		('bigint' in node && node.bigint?.[0] === '-')
+	);
+}
+
+/**
  *
  * @param {TSESTree.Expression | TSESTree.PrivateIdentifier} node
  * @param {TSESTree.BinaryExpression | TSESTree.LogicalExpression} parent
@@ -2747,7 +2792,8 @@ function operand_needs_wrap(node, parent, is_right) {
 		parent.operator === '**' &&
 		(node.type === 'UnaryExpression' ||
 			node.type === 'AwaitExpression' ||
-			node.type === 'TSTypeAssertion');
+			node.type === 'TSTypeAssertion' ||
+			is_negative_literal(node));
 	if (unary_base_of_pow) return true;
 
 	const precedence = EXPRESSIONS_PRECEDENCE[node.type];
