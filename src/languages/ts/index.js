@@ -356,6 +356,35 @@ export default (options = {}) => {
 		if (comment_index === -1) comment_index = comments.length;
 	}
 
+	/**
+	 * Visit the operand of a `return`, `throw` or `yield`, which has to start on the same line as
+	 * the keyword. If a comment comes first, wrap the operand in parentheses, since the comment may
+	 * contain or be followed by a newline.
+	 * @param {Context} context
+	 * @param {TSESTree.Node} node
+	 */
+	function visit_restricted_operand(context, node) {
+		if (has_leading_comment(node)) {
+			maybe_wrap(context, node, true);
+			return;
+		}
+
+		// the comment can also belong to a nested node (`(// c\n a).b`) or come from
+		// `getLeadingComments`, which is only known once the operand is printed
+		const child_context = context.new();
+		child_context.visit(node);
+
+		if (LEADING_COMMENTS.has(child_context)) {
+			if (node.loc) context.location(node.loc.start.line, node.loc.start.column);
+			context.write('(');
+			context.append(child_context);
+			context.write(')');
+			if (node.loc) context.location(node.loc.end.line, node.loc.end.column);
+		} else {
+			context.append(child_context);
+		}
+	}
+
 	/** @param {TSESTree.Node} node */
 	function has_leading_comment(node) {
 		const comment = comments[comment_index];
@@ -2788,29 +2817,6 @@ function maybe_wrap(context, node, wrap) {
 		if (node.loc) context.location(node.loc.end.line, node.loc.end.column);
 	} else {
 		context.visit(node);
-	}
-}
-
-/**
- * Visit the operand of a `return`, `throw` or `yield`, which has to start on the same line as
- * the keyword. If a comment comes first, wrap the operand in parentheses, since the comment may
- * contain or be followed by a newline. The comment can belong to a nested node (`(// c\n a).b`)
- * or come from `getLeadingComments`, so this can only be decided once the operand is printed.
- * @param {Context} context
- * @param {TSESTree.Node} node
- */
-function visit_restricted_operand(context, node) {
-	const child_context = context.new();
-	child_context.visit(node);
-
-	if (LEADING_COMMENTS.has(child_context)) {
-		if (node.loc) context.location(node.loc.start.line, node.loc.start.column);
-		context.write('(');
-		context.append(child_context);
-		context.write(')');
-		if (node.loc) context.location(node.loc.end.line, node.loc.end.column);
-	} else {
-		context.append(child_context);
 	}
 }
 

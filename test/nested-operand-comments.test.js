@@ -72,3 +72,18 @@ for (const [name, language] of Object.entries({ ts, tsx })) {
 		}
 	}
 }
+
+test.each(['return', 'throw'])('maps the parentheses of `%s` to the source', (keyword) => {
+	const source = `function f() {\n\t${keyword} (// note\n\t42);\n}`;
+	/** @type {any[]} */
+	const tokens = [];
+	const { ast, comments } = acornParse(source, { fileExtension: 'js', tokens });
+	const { code, map } = print(ast, ts({ comments }), { tokens, sourceMapEncodeMappings: false });
+
+	expect(code).toBe(source);
+
+	const column = `\t${keyword} (`.length - 1;
+	const mappings = /** @type {any} */ (map.mappings)[1];
+	const mapping = mappings.findLast((/** @type {number[]} */ m) => m[0] === column);
+	expect(mapping).toEqual([column, 0, 1, column]);
+});
