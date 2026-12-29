@@ -1,0 +1,11 @@
+{
+  "version": 3,
+  "names": [],
+  "sources": [
+    "input.js"
+  ],
+  "sourcesContent": [
+    "import a = require('a');\nimport b = a.b;\nexport import c = require('c');\nexport import d = a.b.c;\n\nnamespace Foo {\n\texport import e = a.e;\n}\n"
+  ],
+  "mappings": "AAAA,MAAM,CAAC,CAAC,GAAG,QAAQ,GAAG,EAAC,AAAC;AACxB,MAAM,CAAC,CAAC,GAAG,CAAC,CAAC,CAAC,AAAC;AACf,MAAM,QAAQ,CAAC,GAAG,QAAQ,GAAG,EAAC,AAAC;AAC/B,MAAM,QAAQ,CAAC,GAAG,CAAC,CAAC,CAAC,CAAC,CAAC,AAAC;;AAExB,UAAU,GAAG,AAAC;CACb,MAAM,QAAQ,CAAC,GAAG,CAAC,CAAC,CAAC,AAAC;CACtB,AACD"
+}

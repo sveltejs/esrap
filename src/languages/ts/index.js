@@ -2476,8 +2476,15 @@ export default (options = {}) => {
 		},
 
 		TSImportEqualsDeclaration(node, context) {
-			token(context, 'import', node);
-			context.write(' ');
+			// @ts-expect-error `acorn-typescript` has this instead of wrapping the node in an `ExportNamedDeclaration`
+			if (node.isExport) {
+				token(context, 'export', node);
+				context.write(' import ');
+			} else {
+				token(context, 'import', node);
+				context.write(' ');
+			}
+
 			if (node.importKind === 'type') context.write('type ');
 			context.visit(node.id);
 			context.write(' = ');
