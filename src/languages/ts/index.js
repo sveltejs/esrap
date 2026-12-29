@@ -239,10 +239,18 @@ function is_jsdoc_type_comment(comment) {
 }
 
 /**
+ * Contexts whose output starts with a comment
+ * @type {WeakSet<Context>}
+ */
+const LEADING_COMMENTS = new WeakSet();
+
+/**
  * @param {BaseComment} comment
  * @param {Context} context
  */
 function write_comment(comment, context) {
+	if (context.empty()) LEADING_COMMENTS.add(context);
+
 	if (comment.type === 'Line') {
 		context.write(`//${comment.value}`);
 	} else {
@@ -352,17 +360,6 @@ export default (options = {}) => {
 	function has_leading_comment(node) {
 		const comment = comments[comment_index];
 		return !!(comment?.loc && node.loc && before(comment.loc.start, node.loc.start));
-	}
-
-	/** @param {TSESTree.Node} argument */
-	function has_operand_comment(argument) {
-		const comment = comments[comment_index];
-		// Removed parentheses can expose comments inside the operand's source range.
-		// Conservatively wrap any operand with pending comments, including callbacks.
-		return (
-			!!options.getLeadingComments ||
-			!!(comment?.loc && (!argument.loc || before(comment.loc.start, argument.loc.end)))
-		);
 	}
 
 	/** @param {TSESTree.Node} node */
@@ -1783,13 +1780,11 @@ export default (options = {}) => {
 			token(context, 'return', node);
 
 			if (node.argument) {
-				const contains_comment = has_operand_comment(node.argument);
-				context.write(contains_comment ? ' (' : ' ');
-				context.visit(node.argument);
-				context.write(contains_comment ? ');' : ';');
-			} else {
-				context.write(';');
+				context.write(' ');
+				visit_restricted_operand(context, node.argument);
 			}
+
+			context.write(';');
 		},
 
 		SequenceExpression(node, context) {
@@ -1907,7 +1902,7 @@ export default (options = {}) => {
 		ThrowStatement(node, context) {
 			token(context, 'throw', node);
 			context.write(' ');
-			if (node.argument) maybe_wrap(context, node.argument, has_operand_comment(node.argument));
+			if (node.argument) visit_restricted_operand(context, node.argument);
 			context.write(';');
 		},
 
@@ -2000,7 +1995,12 @@ export default (options = {}) => {
 
 			if (node.argument) {
 				context.write(' ');
-				maybe_wrap(context, node.argument, !node.delegate && has_operand_comment(node.argument));
+
+				if (node.delegate) {
+					context.visit(node.argument);
+				} else {
+					visit_restricted_operand(context, node.argument);
+				}
 			}
 		},
 
@@ -2788,6 +2788,29 @@ function maybe_wrap(context, node, wrap) {
 		if (node.loc) context.location(node.loc.end.line, node.loc.end.column);
 	} else {
 		context.visit(node);
+	}
+}
+
+/**
+ * Visit the operand of a `return`, `throw` or `yield`, which has to start on the same line as
+ * the keyword. If a comment comes first, wrap the operand in parentheses, since the comment may
+ * contain or be followed by a newline. The comment can belong to a nested node (`(// c\n a).b`)
+ * or come from `getLeadingComments`, so this can only be decided once the operand is printed.
+ * @param {Context} context
+ * @param {TSESTree.Node} node
+ */
+function visit_restricted_operand(context, node) {
+	const child_context = context.new();
+	child_context.visit(node);
+
+	if (LEADING_COMMENTS.has(child_context)) {
+		if (node.loc) context.location(node.loc.start.line, node.loc.start.column);
+		context.write('(');
+		context.append(child_context);
+		context.write(')');
+		if (node.loc) context.location(node.loc.end.line, node.loc.end.column);
+	} else {
+		context.append(child_context);
 	}
 }
 

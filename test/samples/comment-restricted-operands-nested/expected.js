@@ -61,3 +61,13 @@ function* bare() {
 
 	return;
 }
+
+function interior() {
+	return {
+		// a comment that doesn't come first needs no parentheses
+		answer: () => {
+			/* nested */
+			throw new Error(/* message */ 'x');
+		}
+	};
+}

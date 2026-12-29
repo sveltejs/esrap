@@ -132,7 +132,7 @@ test('additional comments multi-line comments have new line', () => {
 			/**
 			 * This is a leading comment
 			 */
-			return (x);
+			return x;
 		}"
 	`);
 });
