@@ -66,7 +66,6 @@ async function size(dir) {
 const targets = new Map();
 if (ref) targets.set(ref, checkout(ref));
 targets.set('current', root);
-targets.set('oxc', 'oxc');
 
 /** @type {Map<string, Result[]>} */
 const results = new Map();
@@ -76,9 +75,6 @@ const results = new Map();
 // slower, the fastest run is the most reproducible one
 for (let round = 0; round < ROUNDS; round += 1) {
 	for (const [name, target] of targets) {
-		// this is only here for orientation, it doesn't need to be precise
-		if (target === 'oxc' && round > 0) continue;
-
 		const output = execFileSync(process.execPath, ['--expose-gc', worker, target], {
 			encoding: 'utf8',
 			maxBuffer: 1 << 28
@@ -95,7 +91,6 @@ for (let round = 0; round < ROUNDS; round += 1) {
 
 const current = /** @type {Result[]} */ (results.get('current'));
 const baseline = ref ? results.get(ref) : undefined;
-const oxc = /** @type {Result[]} */ (results.get('oxc'));
 
 console.log('fastest time per print, in milliseconds\n');
 console.table(
@@ -115,8 +110,6 @@ console.table(
 				row.current = time.toFixed(2);
 			}
 
-			row['oxc (parse + codegen)'] = Math.min(...oxc[i].times).toFixed(2);
-
 			return [result.name, row];
 		})
 	)
@@ -125,10 +118,6 @@ console.table(
 console.log('\nbundle size of `print` and `ts`, in bytes\n');
 console.table(
 	Object.fromEntries(
-		await Promise.all(
-			[...targets]
-				.filter(([name]) => name !== 'oxc')
-				.map(async ([name, dir]) => [name, await size(dir)])
-		)
+		await Promise.all([...targets].map(async ([name, dir]) => [name, await size(dir)]))
 	)
 );
