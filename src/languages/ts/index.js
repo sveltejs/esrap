@@ -261,6 +261,29 @@ function write_comment(comment, context) {
 }
 
 /**
+ * Whether `node` is followed by the end of a tag or of the braces around it
+ * @param {TSESTree.Node} node
+ * @param {TSESTree.Node} parent
+ */
+function is_last_in_jsx_delimiters(node, parent) {
+	switch (parent.type) {
+		case 'JSXExpressionContainer':
+		case 'JSXSpreadChild':
+		case 'JSXSpreadAttribute':
+			return node.type !== 'JSXEmptyExpression';
+
+		case 'JSXOpeningElement':
+			return node === (parent.attributes.at(-1) ?? parent.typeArguments ?? parent.name);
+
+		case 'JSXClosingElement':
+			return true;
+
+		default:
+			return false;
+	}
+}
+
+/**
  * @param {Context} context
  * @param {string} token
  * @param {TSESTree.Node} node
@@ -588,11 +611,17 @@ export default (options = {}) => {
 
 			context.append(child_context);
 
-			flush_trailing_comments(
-				context,
-				child.loc?.end || null,
-				node.body[i + 1]?.loc?.start ?? node.loc?.end ?? null
-			);
+			if (child.loc && comment_index < comments.length) {
+				// statements added by a transform have no location
+				let j = i + 1;
+				while (j < node.body.length && !node.body[j].loc) j += 1;
+
+				flush_trailing_comments(
+					context,
+					child.loc.end,
+					node.body[j]?.loc?.start ?? node.loc?.end ?? null
+				);
+			}
 
 			prev_type = child.type;
 			prev_multiline = child_context.multiline;
@@ -1126,15 +1155,9 @@ export default (options = {}) => {
 				flush_comments_until(context, null, node.loc.end, false);
 			}
 
-			// likewise for comments between an expression and the closing brace
-			if (
-				node.loc &&
-				parent?.loc &&
-				(parent.type === 'JSXSpreadChild' ||
-					parent.type === 'JSXSpreadAttribute' ||
-					(parent.type === 'JSXExpressionContainer' && node.type !== 'JSXEmptyExpression'))
-			) {
-				flush_trailing_comments(context, node.loc.end, parent.loc.end);
+			// likewise for comments before the closing brace or the end of a tag
+			if (parent?.loc && is_last_in_jsx_delimiters(node, parent)) {
+				flush_trailing_comments(context, node.loc?.end ?? null, parent.loc.end);
 
 				if (
 					comments[comment_index]?.loc &&

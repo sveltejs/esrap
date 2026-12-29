@@ -21,3 +21,14 @@ const comments = <>
 			{/* before */ e /* one */ /* two */}
 		</i>
 	</>;
+
+a();
+
+const tags = <p /* a */>
+		<b c /* d */>text</b /* e */>
+		<i /* f */ />
+		<u g // h
+	>
+			text
+		</u>
+	</p>;
