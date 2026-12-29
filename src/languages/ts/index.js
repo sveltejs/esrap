@@ -354,17 +354,20 @@ export default (options = {}) => {
 		return !!(comment?.loc && node.loc && before(comment.loc.start, node.loc.start));
 	}
 
-	/** @param {TSESTree.Node} node */
-	function has_leading_type_cast(node) {
-		if (!node.loc || !can_have_jsdoc_type_cast(node, parent)) return false;
+	/**
+	 * The first pending comment that casts `node`, if any
+	 * @param {TSESTree.Node} node
+	 */
+	function get_leading_type_cast(node) {
+		if (!node.loc || !can_have_jsdoc_type_cast(node, parent)) return null;
 
 		for (let i = comment_index; i < comments.length; i += 1) {
 			const comment = comments[i];
 			if (!comment.loc || !before(comment.loc.start, node.loc.start)) break;
-			if (is_jsdoc_type_comment(comment)) return true;
+			if (is_jsdoc_type_comment(comment)) return comment;
 		}
 
-		return false;
+		return null;
 	}
 
 	/**
@@ -524,9 +527,17 @@ export default (options = {}) => {
 
 			if (!is_last) context.write(',');
 
-			const next = is_last ? end : (args[i + 1]?.loc?.start ?? null);
+			if (comment_index < comments.length) {
+				// arguments added by a transform have no location
+				let j = i + 1;
+				while (j < args.length && !args[j].loc) j += 1;
 
-			flush_trailing_comments(context, arg.loc?.end ?? null, next);
+				// a cast has to stay with the argument it applies to
+				const cast = j < args.length ? get_leading_type_cast(args[j]) : null;
+				const next = cast?.loc.start ?? args[j]?.loc?.start ?? end;
+
+				if (next) flush_trailing_comments(context, arg.loc?.end ?? null, next);
+			}
 
 			if (!is_last) context.append(join);
 		}
@@ -1748,7 +1759,7 @@ export default (options = {}) => {
 				// An explicit `__proto__: value` sets the prototype, unlike shorthand.
 				(!is_proto || node.shorthand) &&
 				// Only casts require expansion; ordinary comments can stay in shorthand.
-				!has_leading_type_cast(value);
+				!get_leading_type_cast(value);
 
 			if (shorthand) {
 				context.visit(node.value);

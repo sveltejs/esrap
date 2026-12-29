@@ -32,3 +32,7 @@ f(/* a */ /* b */);
 f(
 	// only
 );
+
+f(a, /** @type {A} */ (b));
+f(a, /* first */ /** @type {A} */ (b), c);
+import(a, /** @type {ImportCallOptions} */ (b));

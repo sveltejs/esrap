@@ -5,7 +5,7 @@
     "input.js"
   ],
   "sourcesContent": [
-    "f(\n\t1,\n\t// 2,\n);\ng();\nh(/* inside */);\nnew C(\n\t1,\n\t// trailing\n);\nk(1 /* stays */);\nm(1, /* second */ 2);\nimport('module' /* c */);\nimport(\n\t'module'\n\t// c\n);\nimport('module', {\n\twith: {\n\t\t// d\n\t\ttype: 'json'\n\t}\n});\nf(/* a */ /* b */);\nf(\n\t// only\n);\n"
+    "f(\n\t1,\n\t// 2,\n);\ng();\nh(/* inside */);\nnew C(\n\t1,\n\t// trailing\n);\nk(1 /* stays */);\nm(1, /* second */ 2);\nimport('module' /* c */);\nimport(\n\t'module'\n\t// c\n);\nimport('module', {\n\twith: {\n\t\t// d\n\t\ttype: 'json'\n\t}\n});\nf(/* a */ /* b */);\nf(\n\t// only\n);\nf(a, /** @type {A} */ (b));\nf(a, /* first */ /** @type {A} */ (b), c);\nimport(a, /** @type {ImportCallOptions} */ (b));\n"
   ],
-  "mappings": "AAAA,CAAC;CACA,CAAC;;CAED,CAAC;;AACF,CAAC,EAAE,CAAC;AACJ,CAAC,cAAc,CAAC;;AAChB,GAAG,CAAC,CAAC;CACJ,CAAC;;CAED,CAAC;;AACF,CAAC,CAAC,CAAC,aAAa,CAAC;AACjB,CAAC,CAAC,CAAC,eAAe,CAAC,CAAC,CAAC;AACrB,MAAM,CAAC,QAAQ,SAAS,CAAC;;AACzB,MAAM;CACL,QAAQ;;CAER,CAAC;;AACF,MAAM,CAAC,QAAQ,EAAE;CAChB,IAAI,EAAE;;EAEL,IAAI,EAAE,MAAM;EACZ;CACD,CAAC,CAAC;;AACH,CAAC,iBAAiB,CAAC;;AACnB,CAAC;;CAEA,CAAC,AACF"
+  "mappings": "AAAA,CAAC;CACA,CAAC;;CAED,CAAC;;AACF,CAAC,EAAE,CAAC;AACJ,CAAC,cAAc,CAAC;;AAChB,GAAG,CAAC,CAAC;CACJ,CAAC;;CAED,CAAC;;AACF,CAAC,CAAC,CAAC,aAAa,CAAC;AACjB,CAAC,CAAC,CAAC,eAAe,CAAC,CAAC,CAAC;AACrB,MAAM,CAAC,QAAQ,SAAS,CAAC;;AACzB,MAAM;CACL,QAAQ;;CAER,CAAC;;AACF,MAAM,CAAC,QAAQ,EAAE;CAChB,IAAI,EAAE;;EAEL,IAAI,EAAE,MAAM;EACZ;CACD,CAAC,CAAC;;AACH,CAAC,iBAAiB,CAAC;;AACnB,CAAC;;CAEA,CAAC;;AACF,CAAC,CAAC,CAAC,oBAAoB,CAAC,EAAE,CAAC;AAC3B,CAAC,CAAC,CAAC,gCAAgC,CAAC,GAAG,CAAC,CAAC,CAAC;AAC1C,MAAM,CAAC,CAAC,oCAAoC,CAAC,EAAE,CAAC,AAChD"
 }
