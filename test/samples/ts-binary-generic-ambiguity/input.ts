@@ -18,6 +18,9 @@ const generic_unsigned_shift = (identity<number>) >>> limit;
 const cast_less_equal = (count as Amount) <= limit;
 const cast_add = (count as Amount) + limit;
 const cast_right = count < (limit as Amount);
+const cast_nested_shift = (count as Amount) < (limit as Amount) >> 1;
+const satisfies_nested_add = count > (limit satisfies Amount) + 1;
+const cast_nested_multiply = count + (limit as Amount) * 2;
 const generic_right = count >> (identity<number>);
 const generic_equal = (identity<number>) === identity;
 const generic_add = (identity<number>) + limit;
@@ -45,6 +48,9 @@ const results = [
 	cast_less_equal,
 	cast_add,
 	cast_right,
+	cast_nested_shift,
+	satisfies_nested_add,
+	cast_nested_multiply,
 	generic_right,
 	generic_equal,
 	generic_add,

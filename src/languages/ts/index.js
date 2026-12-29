@@ -2725,12 +2725,13 @@ function operand_needs_wrap(node, parent, is_right) {
 	if (node.type === 'PrivateIdentifier') return false;
 
 	if (!is_right && (node.type === 'TSAsExpression' || node.type === 'TSSatisfiesExpression')) {
-		// `**` is invalid here; `&`/`|` extend the type. Keep `<` tokens out of type arguments.
+		// `&`/`|` extend the type. Keep `<` tokens out of type arguments. If the operator binds
+		// tighter than `as`, `a < (b as T) >> c` would become `((a < b) as T) >> c`
 		return (
-			parent.operator === '**' ||
 			parent.operator === '&' ||
 			parent.operator === '|' ||
-			parent.operator[0] === '<'
+			parent.operator[0] === '<' ||
+			OPERATOR_PRECEDENCE[parent.operator] > OPERATOR_PRECEDENCE['<']
 		);
 	}
 

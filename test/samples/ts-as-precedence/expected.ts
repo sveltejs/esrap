@@ -10,7 +10,7 @@ void (0 as any);
 (0 as number) ** 2;
 (0 as number) & 1;
 (0 as number) | 1;
-0 as number + 1;
+(0 as number) + 1;
 (0 as number)!;
 a && b as C;
 a as C && b;
