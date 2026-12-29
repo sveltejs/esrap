@@ -7,7 +7,7 @@ import * as typescript_estree from '@typescript-eslint/typescript-estree';
 import { test } from 'vitest';
 import { print } from '../../src/index.js';
 import ts from '../../src/languages/ts/index.js';
-import { check, expect_no_failures, normalize } from './utils.js';
+import { check, expect_no_failures, normalize, parse_acorn } from './utils.js';
 
 // prettier-ignore
 const expressions = [
@@ -84,6 +84,24 @@ function in_function(source) {
 }
 
 /**
+ * TypeScript accepts some things that aren't valid JavaScript, such as `for (async of x);`
+ * @param {string} source
+ * @param {string} code
+ */
+function check_javascript(source, code) {
+	const module = source.startsWith('export');
+	let ast;
+
+	try {
+		ast = parse_acorn(source, module);
+	} catch {
+		return null; // it contains types
+	}
+
+	return check(normalize(ast), () => parse_acorn(code, module)).failure;
+}
+
+/**
  * @param {string[]} sources
  * @param {number} minimum
  */
@@ -104,7 +122,8 @@ function check_all(sources, minimum) {
 		checked += 1;
 
 		const { code } = print(ast, ts());
-		const { failure } = check(normalize(ast), () => parse(code));
+		const failure =
+			check(normalize(ast), () => parse(code)).failure ?? check_javascript(source, code);
 		if (failure) failures.push(`${failure}: ${source}`);
 	}
 

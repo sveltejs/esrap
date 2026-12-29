@@ -54,7 +54,7 @@ export function parse_oxc(source, module) {
 	return program;
 }
 
-const IGNORED = new Set(['type', 'start', 'end', 'loc', 'range', 'raw', 'comments', 'tokens']);
+const IGNORED = new Set(['type', 'start', 'end', 'loc', 'range', 'comments', 'tokens']);
 
 /**
  * Reduces an AST to what has to survive printing: no locations, no original
@@ -73,6 +73,9 @@ export function normalize(node) {
 	for (const key of Object.keys(node).sort()) {
 		if (IGNORED.has(key)) continue;
 
+		// The spelling of a literal doesn't matter, but that of a template is visible to its tag
+		if (key === 'raw' && node.type === 'Literal') continue;
+
 		let value = node[key];
 
 		// Parsers disagree on whether absent things are `undefined`, `null`, `false` or missing.
@@ -89,17 +92,9 @@ export function normalize(node) {
 	}
 
 	switch (node.type) {
-		case 'IfStatement':
-			// `if (a) if (b) c; else d` gets a block, to make clear what the `else` belongs to
-			if (node.alternate && node.consequent.type === 'IfStatement') {
-				result.consequent = { type: 'BlockStatement', body: [result.consequent] };
-			}
-			break;
-
 		case 'Property':
-			// `{ a: a }` becomes `{ a }`, and `{ a: function () {} }` becomes `{ a() {} }`
-			delete result.shorthand;
-			delete result.method;
+			// `{ a: a }` becomes `{ a }`, but `{ __proto__: __proto__ }` sets the prototype
+			if (node.computed || node.key.name !== '__proto__') delete result.shorthand;
 			break;
 
 		case 'TSUnionType':
