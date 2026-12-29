@@ -77,6 +77,23 @@ const OPERATOR_PRECEDENCE = {
 };
 
 /**
+ * Types that aren't listed here never need parentheses
+ * @type {Record<string, number>}
+ */
+const TYPE_PRECEDENCE = {
+	TSConditionalType: 0,
+	TSFunctionType: 0,
+	TSConstructorType: 0,
+	TSUnionType: 1,
+	TSIntersectionType: 2,
+	TSTypeOperator: 3,
+	TSInferType: 3
+};
+
+// `T[]`, `T['x']` and `[T?]` bind tighter than any of the above
+const POSTFIX_TYPE_PRECEDENCE = 4;
+
+/**
  * Nodes in binding positions (variable declarator ids, function parameters,
  * catch clause params, etc). A JSDoc `@type` comment attached to one of these
  * is an annotation on the binding, not a type cast, so it must not be wrapped
@@ -283,6 +300,7 @@ export default (options = {}) => {
 
 	const comments = options.comments ?? [];
 	const parenthesized_sequences = new Set();
+	const infer_type_parameters = new Set();
 
 	let comment_index = 0;
 
@@ -485,8 +503,19 @@ export default (options = {}) => {
 	 * @param {TSESTree.Node[]} nodes
 	 * @param {{ line: number, column: number }} until
 	 * @param {boolean} pad
+	 * @param {string} [separator]
+	 * @param {boolean} [trailing_newline]
+	 * @param {(node: TSESTree.Node) => boolean} [needs_wrap]
 	 */
-	function sequence(context, nodes, until, pad, separator = ',', trailing_newline = true) {
+	function sequence(
+		context,
+		nodes,
+		until,
+		pad,
+		separator = ',',
+		trailing_newline = true,
+		needs_wrap = () => false
+	) {
 		let multiline = false;
 		let length = -1;
 
@@ -495,7 +524,7 @@ export default (options = {}) => {
 
 		const children = nodes.map((child, i) => {
 			const child_context = context.new();
-			if (child) child_context.visit(child);
+			if (child) maybe_wrap(child_context, child, needs_wrap(child));
 
 			multiline_nodes[i] = child_context.multiline;
 
@@ -2100,7 +2129,11 @@ export default (options = {}) => {
 		},
 
 		TSArrayType(node, context) {
-			context.visit(node.elementType);
+			maybe_wrap(
+				context,
+				node.elementType,
+				type_needs_wrap(node.elementType, POSTFIX_TYPE_PRECEDENCE)
+			);
 			context.write('[');
 			context.write(']');
 		},
@@ -2136,7 +2169,11 @@ export default (options = {}) => {
 		TSTypeOperator(node, context) {
 			context.write(node.operator + ' ');
 			if (node.typeAnnotation) {
-				context.visit(node.typeAnnotation);
+				maybe_wrap(
+					context,
+					node.typeAnnotation,
+					type_needs_wrap(node.typeAnnotation, TYPE_PRECEDENCE.TSTypeOperator)
+				);
 			}
 		},
 
@@ -2262,7 +2299,11 @@ export default (options = {}) => {
 
 			if (node.constraint) {
 				context.write(' extends ');
-				context.visit(node.constraint);
+				maybe_wrap(
+					context,
+					node.constraint,
+					infer_type_parameters.has(node) && extends_type_needs_wrap(node.constraint)
+				);
 			}
 
 			if (node.default) {
@@ -2425,17 +2466,23 @@ export default (options = {}) => {
 
 		TSUnionType(node, context) {
 			// no trailing newline, so a following `=>` stays on the same line
-			sequence(context, node.types, node.loc?.end ?? null, false, ' |', false);
+			sequence(context, node.types, node.loc?.end ?? null, false, ' |', false, (type) =>
+				type_needs_wrap(type, TYPE_PRECEDENCE.TSUnionType)
+			);
 		},
 
 		TSIntersectionType(node, context) {
 			// no trailing newline, so a following `=>` stays on the same line
-			sequence(context, node.types, node.loc?.end ?? null, false, ' &', false);
+			sequence(context, node.types, node.loc?.end ?? null, false, ' &', false, (type) =>
+				type_needs_wrap(type, TYPE_PRECEDENCE.TSIntersectionType)
+			);
 		},
 
 		TSInferType(node, context) {
 			context.write('infer ');
+			infer_type_parameters.add(node.typeParameter);
 			context.visit(node.typeParameter);
+			infer_type_parameters.delete(node.typeParameter);
 		},
 
 		TSLiteralType(node, context) {
@@ -2446,9 +2493,13 @@ export default (options = {}) => {
 			shared['TSConstructSignatureDeclaration|TSCallSignatureDeclaration'],
 
 		TSConditionalType(node, context) {
-			context.visit(node.checkType);
+			maybe_wrap(
+				context,
+				node.checkType,
+				type_needs_wrap(node.checkType, TYPE_PRECEDENCE.TSUnionType)
+			);
 			context.write(' extends ');
-			context.visit(node.extendsType);
+			maybe_wrap(context, node.extendsType, extends_type_needs_wrap(node.extendsType));
 			context.write(' ? ');
 			context.visit(node.trueType);
 			context.write(' : ');
@@ -2469,7 +2520,11 @@ export default (options = {}) => {
 		},
 
 		TSIndexedAccessType(node, context) {
-			context.visit(node.objectType);
+			maybe_wrap(
+				context,
+				node.objectType,
+				type_needs_wrap(node.objectType, POSTFIX_TYPE_PRECEDENCE)
+			);
 			context.write('[');
 			context.visit(node.indexType);
 			context.write(']');
@@ -2509,7 +2564,11 @@ export default (options = {}) => {
 		},
 
 		TSOptionalType(node, context) {
-			context.visit(node.typeAnnotation);
+			maybe_wrap(
+				context,
+				node.typeAnnotation,
+				type_needs_wrap(node.typeAnnotation, POSTFIX_TYPE_PRECEDENCE)
+			);
 			context.write('?');
 		},
 
@@ -2702,6 +2761,72 @@ function arrow_concise_body_needs_wrap(body) {
 }
 
 /**
+ * Whether a type needs parentheses in a position that requires at least `precedence`.
+ * Some parsers have a `TSParenthesizedType` for the ones in the source, others drop them.
+ * @param {TSESTree.Node} node
+ * @param {number} precedence
+ */
+function type_needs_wrap(node, precedence) {
+	return (
+		TYPE_PRECEDENCE[node.type] < precedence ||
+		// in `infer A extends B | C`, the constraint is `B | C`
+		(node.type === 'TSInferType' && !!node.typeParameter.constraint)
+	);
+}
+
+/**
+ * The `?` after `X extends Y` would become part of `Y` if that is a conditional type,
+ * or a function type that returns one. `() => infer U extends V` has the same problem,
+ * as `infer U` is then taken to be the start of a conditional type.
+ * @param {TSESTree.Node | undefined} node
+ */
+function extends_type_needs_wrap(node) {
+	if (has_conditional_type_in_signature(node)) return true;
+
+	let is_return_type = false;
+
+	while (
+		node?.type === 'TSFunctionType' ||
+		node?.type === 'TSConstructorType' ||
+		node?.type === 'TSTypePredicate'
+	) {
+		// @ts-expect-error `acorn-typescript` and `@typescript-eslint/types` have slightly different type definitions
+		node = (node.typeAnnotation ?? node.returnType)?.typeAnnotation;
+		is_return_type = true;
+	}
+
+	return (
+		node?.type === 'TSConditionalType' ||
+		(is_return_type && node?.type === 'TSInferType' && !!node.typeParameter.constraint)
+	);
+}
+
+/**
+ * After `extends`, conditional types aren't allowed in the (type) parameters of a function type
+ * @param {TSESTree.Node | undefined} node
+ * @returns {boolean}
+ */
+function has_conditional_type_in_signature(node) {
+	if (node?.type !== 'TSFunctionType' && node?.type !== 'TSConstructorType') return false;
+
+	/** @type {any[]} */
+	const types = [];
+
+	for (const { constraint, default: fallback } of node.typeParameters?.params ?? []) {
+		types.push(constraint, fallback);
+	}
+
+	// @ts-expect-error `acorn-typescript` and `@typescript-eslint/types` have slightly different type definitions
+	for (const param of node.parameters ?? node.params) {
+		types.push(param.typeAnnotation?.typeAnnotation);
+	}
+
+	return types.some(
+		(type) => type?.type === 'TSConditionalType' || has_conditional_type_in_signature(type)
+	);
+}
+
+/**
  * TypeScript casts are only valid assignment targets inside parentheses.
  * @param {TSESTree.Node} node
  * @returns {boolean}
@@ -2774,12 +2899,7 @@ function operand_needs_wrap(node, parent, is_right) {
  */
 function maybe_wrap(context, node, wrap) {
 	if (wrap) {
-		// parentheses the source doesn't have map to the expression they wrap
-		if (node.loc) context.location(node.loc.start.line, node.loc.start.column);
-		context.write('(');
-		context.visit(node);
-		context.write(')');
-		if (node.loc) context.location(node.loc.end.line, node.loc.end.column);
+		context.wrap(node);
 	} else {
 		context.visit(node);
 	}
