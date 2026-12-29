@@ -289,9 +289,6 @@ export default (options = {}) => {
 	/** @type {TSESTree.Node | null} */
 	let parent = null;
 
-	/** @type {TSESTree.Program | null} */
-	let program = null;
-
 	/**
 	 * Write additional comments for a node
 	 * @param {Context} context
@@ -319,6 +316,9 @@ export default (options = {}) => {
 			}
 		}
 	}
+
+	/** @type {TSESTree.Program | null} */
+	let program = null;
 
 	/**
 	 * Set `comment_index` to be the first comment after `start`.
