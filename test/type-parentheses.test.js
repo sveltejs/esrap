@@ -82,3 +82,26 @@ test.each([
 ])('omits unnecessary parentheses: %s', (input, expected) => {
 	expect(print(parse(`type T = ${input};`), ts()).code).toBe(`type T = ${expected};`);
 });
+
+test('added parentheses do not take the place of those of a function type', () => {
+	const source = 'type T = A extends () => (infer B extends C) ? D : E;';
+	/** @type {any[]} */
+	const tokens = [];
+	const { ast } = acornParse(source, { tokens });
+	const without_parens = walk(/** @type {any} */ (ast), null, {
+		TSParenthesizedType: (node, { visit }) => visit(node.typeAnnotation)
+	});
+	const { code, map } = print(without_parens, ts(), { tokens, sourceMapEncodeMappings: false });
+
+	expect(code).toBe('type T = A extends (() => infer B extends C) ? D : E;');
+
+	/** @param {string} text */
+	const get_columns = (text) =>
+		/** @type {any} */ (map.mappings)[0]
+			.filter((/** @type {number[]} */ mapping) => mapping[0] === code.indexOf(text))
+			.map((/** @type {number[]} */ mapping) => mapping[3]);
+
+	expect(get_columns(') =>')).toEqual([source.indexOf(') =>')]);
+	expect(get_columns('=>')).toEqual([source.indexOf('=>')]);
+	expect(get_columns(') ?')).not.toContain(source.indexOf(') =>'));
+});
