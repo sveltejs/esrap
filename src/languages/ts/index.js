@@ -289,33 +289,6 @@ export default (options = {}) => {
 	/** @type {TSESTree.Node | null} */
 	let parent = null;
 
-	/** @type {Set<TSESTree.Node>} */
-	const ambiguous_comparisons = new Set();
-
-	/**
-	 * TypeScript takes `(a as T) < b, c > (d)` to be a call with type arguments
-	 * @param {TSESTree.Node} node
-	 */
-	function mark_ambiguous_comparisons(node) {
-		/** @type {Array<TSESTree.Node | null>} */
-		let list;
-
-		if (node.type === 'ArrayExpression') list = node.elements;
-		else if (node.type === 'CallExpression' || node.type === 'NewExpression') list = node.arguments;
-		else if (node.type === 'SequenceExpression') list = node.expressions;
-		else return;
-
-		let has_closing = false;
-
-		for (let i = list.length - 1; i >= 0; i -= 1) {
-			const child = list[i];
-			if (!child) continue;
-
-			if (has_closing && ends_with_cast_less_than(child)) ambiguous_comparisons.add(child);
-			has_closing ||= starts_with_greater_than(child);
-		}
-	}
-
 	/**
 	 * Write additional comments for a node
 	 * @param {Context} context
@@ -1108,6 +1081,33 @@ export default (options = {}) => {
 			context.visit(node.typeAnnotation?.typeAnnotation ?? node.returnType?.typeAnnotation);
 		}
 	};
+
+	/** @type {Set<TSESTree.Node>} */
+	const ambiguous_comparisons = new Set();
+
+	/**
+	 * TypeScript takes `(a as T) < b, c > (d)` to be a call with type arguments
+	 * @param {TSESTree.Node} node
+	 */
+	function mark_ambiguous_comparisons(node) {
+		/** @type {Array<TSESTree.Node | null>} */
+		let list;
+
+		if (node.type === 'ArrayExpression') list = node.elements;
+		else if (node.type === 'CallExpression' || node.type === 'NewExpression') list = node.arguments;
+		else if (node.type === 'SequenceExpression') list = node.expressions;
+		else return;
+
+		let has_closing = false;
+
+		for (let i = list.length - 1; i >= 0; i -= 1) {
+			const child = list[i];
+			if (!child) continue;
+
+			if (has_closing && ends_with_cast_less_than(child)) ambiguous_comparisons.add(child);
+			has_closing ||= starts_with_greater_than(child);
+		}
+	}
 
 	/** @type {Visitors<TSESTree.Node>} */
 	const visitors = {
