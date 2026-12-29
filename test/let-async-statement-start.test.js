@@ -5,6 +5,11 @@ import ts from '../src/languages/ts/index.js';
 import { acornParse } from './common.js';
 
 // `let` is only an identifier in sloppy mode, so these can't be samples
+test.each(['(let as T);', '(let satisfies T);', 'let! as T;'])('%s', (source) => {
+	const { ast } = acornParse(source, { sourceType: 'script' });
+	expect(print(ast, ts()).code).toBe(source);
+});
+
 test.each([
 	'(let[a]);',
 	'(let[a] = b);',

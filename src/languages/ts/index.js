@@ -2998,11 +2998,17 @@ function starts_with_let(node, only_before_bracket) {
 		case 'CallExpression':
 			return starts_with_let(node.callee, only_before_bracket);
 
-		case 'ChainExpression':
 		case 'TSAsExpression':
+		case 'TSSatisfiesExpression':
+			// TypeScript takes `let as` to be the declaration of a variable called `as`
+			return starts_with_let(
+				node.expression,
+				only_before_bracket && node.expression.type !== 'Identifier'
+			);
+
+		case 'ChainExpression':
 		case 'TSInstantiationExpression':
 		case 'TSNonNullExpression':
-		case 'TSSatisfiesExpression':
 			return starts_with_let(node.expression, only_before_bracket);
 
 		case 'ConditionalExpression':
