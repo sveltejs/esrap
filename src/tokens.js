@@ -31,8 +31,11 @@ const VERBATIM = new Set([
 	'JSXIdentifier'
 ]);
 
-/** @type {Record<string, string>} */
-const OPENERS = { ')': '(', ']': '[', '}': '{' };
+const OPENERS = new Map([
+	[')', '('],
+	[']', '['],
+	['}', '{']
+]);
 
 /**
  * The text a parser token stands for, or `null` if it's not something a printer writes as-is.
@@ -116,12 +119,12 @@ export class Tokens {
 
 			if (value === '(' || value === '[' || value === '{' || value === '${') {
 				stack.push(i);
-			} else if (value in OPENERS) {
+			} else if (OPENERS.has(value)) {
 				const opener = stack.pop();
 				if (opener === undefined) continue;
 
 				const expected = this.#entries[opener].value;
-				if (expected === OPENERS[value] || (value === '}' && expected === '${')) {
+				if (expected === OPENERS.get(value) || (value === '}' && expected === '${')) {
 					this.#entries[opener].pair = i;
 					this.#entries[i].pair = opener;
 				}
@@ -184,10 +187,13 @@ export class Tokens {
 		const frame = this.#frame;
 		const is_opener = value === '(' || value === '[' || value === '{' || value === '${';
 
-		if (value in OPENERS) {
+		if (OPENERS.has(value)) {
 			const opener = frame.openers[frame.openers.length - 1];
 
-			if (opener && (opener.value === OPENERS[value] || (value === '}' && opener.value === '${'))) {
+			if (
+				opener &&
+				(opener.value === OPENERS.get(value) || (value === '}' && opener.value === '${'))
+			) {
 				frame.openers.pop();
 
 				const i = opener.pair;
@@ -217,21 +223,31 @@ export class Tokens {
 	}
 
 	/**
-	 * The parentheses directly around `node`, unless they belong to something that contains it
+	 * The outermost parentheses around `node` that don't belong to something that contains it
 	 * @param {BaseNode} node
 	 * @returns {{ open: Entry, close: Entry } | undefined}
 	 */
 	parentheses(node) {
 		if (!node.loc) return;
 
-		const open = this.#entries[this.#search(node.loc.start) - 1];
-		if (open?.value !== '(' || open.pair !== this.#search(node.loc.end)) return;
+		const { hi, openers } = this.#frame;
+		let start = this.#search(node.loc.start) - 1;
+		let end = this.#search(node.loc.end);
+		let result;
 
-		// `f(a)`, while printing `a`
-		if (open.pair >= this.#frame.hi) return;
-		if (this.#frame.openers.some((opener) => opener.pair === open.pair)) return;
+		while (start >= 0 && end < hi) {
+			const open = this.#entries[start];
+			if (open.value !== '(' || open.pair !== end) break;
 
-		return { open, close: this.#entries[open.pair] };
+			// `f(a)`, while printing `a`
+			if (openers.some((opener) => opener.pair === end)) break;
+
+			result = { open, close: this.#entries[end] };
+			start -= 1;
+			end += 1;
+		}
+
+		return result;
 	}
 
 	/**
