@@ -1301,7 +1301,7 @@ export default (options = {}) => {
 		ExportDefaultDeclaration(node, context) {
 			const d = node.declaration;
 			const is_expression =
-				d.type in EXPRESSIONS_PRECEDENCE && !is_mislabelled_class_declaration(node);
+				d.type in EXPRESSIONS_PRECEDENCE && !is_mislabelled_class_declaration(context, node);
 
 			// Declaration decorators precede `export`; expression decorators stay inside the parens.
 			if (!is_expression && 'decorators' in d) {
@@ -2869,10 +2869,11 @@ function visit_without_decorators(context, node) {
 /**
  * Acorn produces a `ClassExpression` for the declaration in `export default @dec class A {}`.
  * Treating it as an expression would remove the `A` binding from the module. The AST of
- * `export default (@dec class A {})` is the same, except for the space its parentheses take up.
+ * `export default (@dec class A {})` is the same, so without tokens this is an educated guess.
+ * @param {Context} context
  * @param {TSESTree.ExportDefaultDeclaration} node
  */
-function is_mislabelled_class_declaration(node) {
+function is_mislabelled_class_declaration(context, node) {
 	const d = node.declaration;
 
 	if (
@@ -2885,19 +2886,26 @@ function is_mislabelled_class_declaration(node) {
 		return false;
 	}
 
+	const is_parenthesized = context.is_parenthesized(d);
+	if (is_parenthesized !== null) return !is_parenthesized;
+
 	const { start, end } = node.loc;
 
+	// there is nothing after the class
 	if (!before(d.loc.end, end)) return true;
 
-	// A single character after the class is a `;`, unless the start looks like `export default (`,
-	// in which case it's a `)`
+	const offset =
+		d.loc.start.line === start.line ? d.loc.start.column - start.column : Number.POSITIVE_INFINITY;
+
+	// there is no space for a `(`
+	if (offset <= 'export default '.length) return true;
+
+	// there is a single character after the class. That's a `)` in `export default (@dec class A {})`,
+	// but more likely to be a `;` otherwise
 	return (
 		end.line === d.loc.end.line &&
 		end.column === d.loc.end.column + 1 &&
-		!(
-			d.loc.start.line === start.line &&
-			d.loc.start.column === start.column + 'export default ('.length
-		)
+		offset !== 'export default ('.length
 	);
 }
 

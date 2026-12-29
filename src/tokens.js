@@ -217,6 +217,24 @@ export class Tokens {
 	}
 
 	/**
+	 * The parentheses directly around `node`, unless they belong to something that contains it
+	 * @param {BaseNode} node
+	 * @returns {{ open: Entry, close: Entry } | undefined}
+	 */
+	parentheses(node) {
+		if (!node.loc) return;
+
+		const open = this.#entries[this.#search(node.loc.start) - 1];
+		if (open?.value !== '(' || open.pair !== this.#search(node.loc.end)) return;
+
+		// `f(a)`, while printing `a`
+		if (open.pair >= this.#frame.hi) return;
+		if (this.#frame.openers.some((opener) => opener.pair === open.pair)) return;
+
+		return { open, close: this.#entries[open.pair] };
+	}
+
+	/**
 	 * The index of the first token starting at or after `position`
 	 * @param {Position} position
 	 */

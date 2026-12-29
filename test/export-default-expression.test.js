@@ -35,6 +35,7 @@ for (const [name, language] of Object.entries({ ts, tsx })) {
 test.each([
 	'export default @decorate class Inner {}',
 	'export default @decorate class Inner {};',
+	'export default @decorate class Inner {}\n;',
 	'export default\n@decorate\nclass Inner {};',
 	'export default /* comment */ @decorate class Inner {};'
 ])(
@@ -49,7 +50,6 @@ test.each([
 test.each([
 	'export default (@decorate class Inner {})',
 	'export default (@decorate class Inner {});',
-	'export default(@decorate class Inner {});',
 	'export default (\n@decorate class Inner {}\n);'
 ])('a decorated class expression does not create a binding: %s', (declaration) => {
 	const { ast } = acornParse(`const Inner = 42;\n${declaration}`);
@@ -72,3 +72,24 @@ test.each([
 	const source = `export default ${expression};`;
 	expect(print(acornParse(source).ast, ts()).code).toBe(source);
 });
+
+test.each([
+	['export default  @decorate class Inner {};', false],
+	['export default\n@decorate\nclass Inner {}\n;', false],
+	['export default (@decorate class Inner {})', true],
+	['export default(@decorate class Inner {})', true],
+	['export default ( /* comment */ @decorate class Inner {} );', true]
+])(
+	'tokens tell decorated class declarations and expressions apart: %s',
+	(source, is_expression) => {
+		/** @type {any[]} */
+		const tokens = [];
+		const { ast } = acornParse(source, { tokens });
+
+		expect(print(ast, ts(), { tokens }).code).toBe(
+			is_expression
+				? 'export default (@decorate\nclass Inner {});'
+				: '@decorate\nexport default class Inner {};'
+		);
+	}
+);

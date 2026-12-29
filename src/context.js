@@ -148,6 +148,15 @@ export class Context {
 	new() {
 		return new Context(this.#visitors, [], this.#tokens);
 	}
+
+	/**
+	 * Whether there are parentheses around `node` in the source, if `tokens` were passed to `print`
+	 * @param {BaseNode} node
+	 * @returns {boolean | null}
+	 */
+	is_parenthesized(node) {
+		return this.#tokens && !!this.#tokens.parentheses(node);
+	}
 }
 
 /**
