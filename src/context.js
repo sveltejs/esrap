@@ -144,28 +144,22 @@ export class Context {
 	 * @param {Context} [content] what to write between the parentheses, if `node` was visited already
 	 */
 	wrap(node, content) {
-		const { start, end } = node.loc ?? {};
+		const source = this.#tokens?.parentheses(node);
+		const open = source?.open.start ?? node.loc?.start;
+		const close = source?.close.end ?? node.loc?.end;
 
-		// a function type can itself start with a parenthesis, which it needs to write
-		const open = this.#tokens?.consume('(', undefined, start);
-
-		if (open) this.location(open.start.line, open.start.column);
-		else if (start) this.location(start.line, start.column);
-
+		if (open) this.location(open.line, open.column);
 		this.#commands.push('(');
-		if (open) this.location(open.end.line, open.end.column);
+		if (source) this.location(source.open.end.line, source.open.end.column);
 
 		if (content) this.append(content);
 		else this.visit(node);
 
-		const close = this.#tokens?.consume(')');
-
-		if (close) this.location(close.start.line, close.start.column);
+		if (source) this.location(source.close.start.line, source.close.start.column);
 		this.#commands.push(')');
+		if (close) this.location(close.line, close.column);
 
-		if (close) this.location(close.end.line, close.end.column);
-		else if (end) this.location(end.line, end.column);
-
+		if (source) this.#tokens?.skip(source.close.end);
 		if (this.#has_newline) this.multiline = true;
 	}
 

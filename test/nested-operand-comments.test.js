@@ -87,3 +87,29 @@ test.each(['return', 'throw'])('maps the parentheses of `%s` to the source', (ke
 	const mapping = mappings.find((/** @type {number[]} */ m) => m[0] === column);
 	expect(mapping).toEqual([column, 0, 1, column]);
 });
+
+test('maps the parentheses to the source if they are only added once the operand is printed', () => {
+	const source = 'function f() {\n\treturn (\n\t\t42\n\t);\n}';
+	/** @type {any[]} */
+	const tokens = [];
+	const { ast } = acornParse(source, { fileExtension: 'js', tokens });
+	const { code, map } = print(
+		ast,
+		ts({
+			getLeadingComments: (node) =>
+				node.type === 'Literal' ? [{ type: 'Line', value: ' note' }] : undefined
+		}),
+		{ tokens, sourceMapEncodeMappings: false }
+	);
+
+	expect(code).toBe('function f() {\n\treturn (// note\n\t42);\n}');
+
+	const mappings = /** @type {any} */ (map.mappings);
+	/** @param {number} line @param {number} column */
+	const find = (line, column) =>
+		mappings[line].find((/** @type {number[]} */ mapping) => mapping[0] === column);
+
+	expect(find(1, 8)).toEqual([8, 0, 1, 8]);
+	expect(mappings[2]).toContainEqual([3, 0, 3, 1]);
+	expect(find(2, 4)).toEqual([4, 0, 3, 2]);
+});
