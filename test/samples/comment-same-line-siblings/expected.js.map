@@ -1,0 +1,11 @@
+{
+  "version": 3,
+  "names": [],
+  "sources": [
+    "input.js"
+  ],
+  "sourcesContent": [
+    "class Foo { a() {} b() { /* in b */ } }\n\nfunction foo() { a(); if (b) { /* in if */ } }\n\na(); b(/* argument */ c); /* after b */ d(); // after d\n"
+  ],
+  "mappings": "AAAA,MAAM,GAAG,CAAC,CAAC;CAAC,CAAC,GAAG,CAAC,CAAC;;CAAC,CAAC,GAAG,CAAC;;CAAY,CAAC;AAAC,CAAC;;AAEvC,SAAS,GAAG,GAAG,CAAC;CAAC,CAAC,EAAE,CAAC;;CAAC,EAAE,EAAE,CAAC,EAAE,CAAC;;CAAa,CAAC;AAAC,CAAC;;AAE9C,CAAC,EAAE,CAAC;AAAC,CAAC,gBAAgB,CAAC,CAAC,CAAC;AAAe,CAAC,EAAE,CAAC,WAC5C"
+}

@@ -591,7 +591,7 @@ export default (options = {}) => {
 			flush_trailing_comments(
 				context,
 				child.loc?.end || null,
-				node.body[i + 1]?.loc?.end ?? node.loc?.end ?? null
+				node.body[i + 1]?.loc?.start ?? node.loc?.end ?? null
 			);
 
 			prev_type = child.type;
