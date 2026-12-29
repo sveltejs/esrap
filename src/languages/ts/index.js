@@ -229,52 +229,6 @@ function has_unbroken_optional_chain(node) {
 	}
 }
 
-/**
- * The child that `node` starts with, ignoring parentheses
- * @param {TSESTree.Node} node
- * @returns {TSESTree.Node | null}
- */
-function get_first_child(node) {
-	switch (node.type) {
-		case 'MemberExpression':
-			return node.object;
-		case 'CallExpression':
-			return node.callee;
-		case 'TaggedTemplateExpression':
-			return node.tag;
-		case 'BinaryExpression':
-		case 'LogicalExpression':
-		case 'AssignmentExpression':
-			return node.left;
-		case 'ConditionalExpression':
-			return node.test;
-		case 'UpdateExpression':
-			return node.prefix ? null : node.argument;
-		case 'ChainExpression':
-		case 'TSAsExpression':
-		case 'TSSatisfiesExpression':
-		case 'TSNonNullExpression':
-		case 'TSInstantiationExpression':
-			return node.expression;
-		default:
-			return null;
-	}
-}
-
-/**
- * Whether `node` starts with a parenthesis, as in `(a).b`. Without `ParenthesizedExpression`
- * nodes, the only trace of it is that `a` starts after `(a).b` does.
- * @param {TSESTree.Node} node
- */
-function starts_with_parenthesis(node) {
-	for (let child = get_first_child(node); child?.loc; child = get_first_child(child)) {
-		if (/** @type {string} */ (child.type) === 'ParenthesizedExpression') return true;
-		if (node.loc && before(node.loc.start, child.loc.start)) return true;
-	}
-
-	return false;
-}
-
 /** @param {BaseComment} comment */
 function is_jsdoc_type_comment(comment) {
 	return (
@@ -296,11 +250,16 @@ function write_comment(comment, context) {
 
 		// write the delimiters with the first and last lines, so that the content
 		// of a one-line comment can't be mistaken for a source token (e.g. `/* ( */`)
+		// (a separate context, so that the same goes for the other lines)
+		const text = new Context({});
+
 		for (let i = 0; i < lines.length; i += 1) {
-			if (i > 0) context.newline();
+			if (i > 0) text.newline();
 			const line = (i === 0 ? '/*' : '') + lines[i] + (i === lines.length - 1 ? '*/' : '');
-			context.write(line);
+			text.write(line);
 		}
+
+		context.append(text);
 
 		if (lines.length > 1) context.newline();
 	}
@@ -533,8 +492,9 @@ export default (options = {}) => {
 	 * @param {TSESTree.Node[]} args
 	 * @param {{ line: number, column: number } | null} start the end of whatever precedes the `(`
 	 * @param {{ line: number, column: number } | null} end the end of the node, after the `)`
+	 * @param {boolean} [leave_comments] whether comments between arguments are left to the visitor of the next one
 	 */
-	function write_arguments(context, args, start, end) {
+	function write_arguments(context, args, start, end, leave_comments = false) {
 		const open = context.new();
 		const join = context.new();
 
@@ -570,25 +530,9 @@ export default (options = {}) => {
 
 			if (!is_last) context.write(',');
 
-			if (arg.loc && comment_index < comments.length) {
-				// arguments added by a transform have no location
-				let j = i + 1;
-				while (j < args.length && !args[j].loc) j += 1;
-
-				let next = args[j]?.loc?.start ?? end;
-
-				// Leave a cast to the argument it applies to, or to an expression inside an argument
-				// that was added by a transform. In `/** @type {A} */ (a).b` it only applies to `a`,
-				// so the visitor of the argument shouldn't put parentheses around all of it
-				const has_cast = !is_last && !starts_with_parenthesis(args[i + 1]);
-
-				for (let k = comment_index; has_cast && next && k < comments.length; k += 1) {
-					const comment = comments[k];
-					if (!comment.loc || !before(comment.loc.start, next)) break;
-					if (is_jsdoc_type_comment(comment)) next = comment.loc.start;
-				}
-
-				if (next) flush_trailing_comments(context, arg.loc.end, next);
+			if (is_last || !leave_comments) {
+				const next = args[i + 1]?.loc?.start ?? end;
+				if (next) flush_trailing_comments(context, arg.loc?.end ?? null, next);
 			}
 
 			if (!is_last) context.append(join);
@@ -1681,7 +1625,8 @@ export default (options = {}) => {
 				context,
 				[source, ...(args ?? []), ...(options ? [options] : [])],
 				node.loc?.start ?? null,
-				node.loc?.end ?? null
+				node.loc?.end ?? null,
+				true
 			);
 		},
 

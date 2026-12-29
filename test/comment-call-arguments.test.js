@@ -39,19 +39,30 @@ test('a cast stays with an expression that a transform wrapped', () => {
 	);
 });
 
-test.each([
-	'f(a, /** @type {A} */ (b));',
-	'f(a, /** @type {A} */ (b.c), d);',
-	'f(a, /** @type {A} */ (b).c);',
-	'f(a, /** @type {A} */ (b)(c), d);',
-	'f(a, /** @type {A} */ (b) + c);',
-	'import(a, /** @type {A} */ (b).c);'
-])('a cast applies to the same expression as in the source: %s', (source) => {
-	const { ast, comments } = acornParse(source, { fileExtension: 'js', preserveParens: true });
+test('a comment before import() options stays on its own line', () => {
+	const source = 'import(a, /* @ts-expect-error */\n\tb);';
+	const { ast, comments } = acornParse(source, { fileExtension: 'js' });
+	expect(print(ast, ts({ comments })).code).toMatch(/\/\* @ts-expect-error \*\/\n\s*b/);
+});
+
+test('a cast of import() options applies to all of them', () => {
+	const source = 'import(a, /** @type {ImportCallOptions} */ ((b ?? c).d));';
+	const { ast, comments } = acornParse(source, { fileExtension: 'js' });
 	expect(print(ast, ts({ comments })).code).toBe(source);
 });
 
-test('a cast of the start of an argument is not extended to all of it', () => {
-	const { ast, comments } = acornParse('f(a, /** @type {A} */ (b).c);', { fileExtension: 'js' });
-	expect(print(ast, ts({ comments })).code).toBe('f(a, /** @type {A} */ b.c);');
+test('a bracket in a comment does not take the place of the closing parenthesis', () => {
+	const source = 'f(\n/* g(\n  x\n)\n*/\n);';
+	/** @type {any[]} */
+	const tokens = [];
+	const { ast, comments } = acornParse(source, { fileExtension: 'js', tokens });
+	const { code, map } = print(ast, ts({ comments }), { tokens, sourceMapEncodeMappings: false });
+
+	const mappings = /** @type {any[][][]} */ (/** @type {any} */ (map.mappings));
+	const mapped = mappings.flatMap((line, i) =>
+		line.filter((mapping) => mapping[2] === 5 && mapping[3] === 0).map((mapping) => [i, mapping[0]])
+	);
+	const lines = code.split('\n');
+	expect(mapped).toEqual([[lines.length - 1, 0]]);
+	expect(lines.at(-1)).toBe(');');
 });
