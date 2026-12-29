@@ -2754,6 +2754,37 @@ function arrow_concise_body_needs_wrap(body) {
 }
 
 /**
+ * Whether a type needs parentheses in a position that requires at least `precedence`.
+ * Some parsers have a `TSParenthesizedType` for the ones in the source, others drop them.
+ * @param {TSESTree.Node} node
+ * @param {number} precedence
+ */
+function type_needs_wrap(node, precedence) {
+	return TYPE_PRECEDENCE[node.type] < precedence;
+}
+
+/**
+ * The `?` after `X extends Y` would become part of `Y` if that is a conditional type,
+ * or a function type that returns one. `() => infer U extends V` has the same problem,
+ * as `infer U` is then taken to be the start of a conditional type.
+ * @param {TSESTree.Node | undefined} node
+ */
+function extends_type_needs_wrap(node) {
+	let is_return_type = false;
+
+	while (node?.type === 'TSFunctionType' || node?.type === 'TSConstructorType') {
+		// @ts-expect-error `acorn-typescript` and `@typescript-eslint/types` have slightly different type definitions
+		node = (node.typeAnnotation ?? node.returnType)?.typeAnnotation;
+		is_return_type = true;
+	}
+
+	return (
+		node?.type === 'TSConditionalType' ||
+		(is_return_type && node?.type === 'TSInferType' && !!node.typeParameter.constraint)
+	);
+}
+
+/**
  * TypeScript casts are only valid assignment targets inside parentheses.
  * @param {TSESTree.Node} node
  * @returns {boolean}
@@ -2817,37 +2848,6 @@ function operand_needs_wrap(node, parent, is_right) {
 	}
 
 	return OPERATOR_PRECEDENCE[operator] < OPERATOR_PRECEDENCE[parent.operator];
-}
-
-/**
- * Whether a type needs parentheses in a position that requires at least `precedence`.
- * Some parsers have a `TSParenthesizedType` for the ones in the source, others drop them.
- * @param {TSESTree.Node} node
- * @param {number} precedence
- */
-function type_needs_wrap(node, precedence) {
-	return TYPE_PRECEDENCE[node.type] < precedence;
-}
-
-/**
- * The `?` after `X extends Y` would become part of `Y` if that is a conditional type,
- * or a function type that returns one. `() => infer U extends V` has the same problem,
- * as `infer U` is then taken to be the start of a conditional type.
- * @param {TSESTree.Node | undefined} node
- */
-function extends_type_needs_wrap(node) {
-	let is_return_type = false;
-
-	while (node?.type === 'TSFunctionType' || node?.type === 'TSConstructorType') {
-		// @ts-expect-error `acorn-typescript` and `@typescript-eslint/types` have slightly different type definitions
-		node = (node.typeAnnotation ?? node.returnType)?.typeAnnotation;
-		is_return_type = true;
-	}
-
-	return (
-		node?.type === 'TSConditionalType' ||
-		(is_return_type && node?.type === 'TSInferType' && !!node.typeParameter.constraint)
-	);
 }
 
 /**
