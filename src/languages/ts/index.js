@@ -86,16 +86,13 @@ const OPERATOR_PRECEDENCE = {
  */
 const BINDINGS = new WeakSet();
 
-/** Whether anything printed so far had a type cast. Until then, there's no need to track bindings */
-let has_type_casts = false;
-
 /**
  * Marks a binding pattern and all of its nested binding targets.
  * @param {object | null | undefined} node
  * @returns {void}
  */
 function track_binding(node) {
-	if (!has_type_casts || !node || typeof node !== 'object') return;
+	if (!node || typeof node !== 'object') return;
 
 	BINDINGS.add(node);
 
@@ -286,10 +283,6 @@ export default (options = {}) => {
 	const quote_char = options.quotes === 'double' ? '"' : "'";
 
 	const comments = options.comments ?? [];
-
-	// this can't wait until `_` is called, since custom visitors may skip it for some nodes
-	has_type_casts ||= comments.some(is_jsdoc_type_comment);
-
 	const parenthesized_sequences = new Set();
 
 	let comment_index = 0;
@@ -1100,9 +1093,6 @@ export default (options = {}) => {
 				write_additional_comments(context, options.getLeadingComments(node), 'leading');
 			}
 
-			// `comments` can also be populated after creating the visitors
-			if (parent === null) has_type_casts ||= comments.some(is_jsdoc_type_comment);
-
 			const { type, loc } = node;
 			let jsdoc_type_casts = 0;
 
@@ -1113,7 +1103,7 @@ export default (options = {}) => {
 						null,
 						loc.start,
 						true,
-						has_type_casts && can_have_jsdoc_type_cast(node, parent)
+						can_have_jsdoc_type_cast(node, parent)
 					);
 				}
 
