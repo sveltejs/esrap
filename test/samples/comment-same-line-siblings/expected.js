@@ -33,3 +33,9 @@ class Baz {
 
 	b = 1; /* after b */
 }
+
+class Qux {
+	a = b(); // next to b
+	c = 1; /* before semicolon */ /* after c */
+	d = 2;
+}

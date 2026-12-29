@@ -992,6 +992,14 @@ export default (options = {}) => {
 			}
 
 			context.write(';');
+
+			if (node.loc) {
+				flush_trailing_comments(
+					context,
+					(node.value ?? node.typeAnnotation ?? node.key).loc?.end ?? null,
+					node.loc.end
+				);
+			}
 		},
 
 		/**
@@ -1116,6 +1124,25 @@ export default (options = {}) => {
 			// are JSX text rather than a comment
 			if (node.type === 'JSXEmptyExpression' && node.loc) {
 				flush_comments_until(context, null, node.loc.end, false);
+			}
+
+			// likewise for comments between an expression and the closing brace
+			if (
+				node.loc &&
+				parent?.loc &&
+				(parent.type === 'JSXSpreadChild' ||
+					parent.type === 'JSXSpreadAttribute' ||
+					(parent.type === 'JSXExpressionContainer' && node.type !== 'JSXEmptyExpression'))
+			) {
+				flush_trailing_comments(context, node.loc.end, parent.loc.end);
+
+				if (
+					comments[comment_index]?.loc &&
+					before(comments[comment_index].loc.start, parent.loc.end)
+				) {
+					context.newline();
+					flush_comments_until(context, null, parent.loc.end, false);
+				}
 			}
 
 			write_additional_comments(context, options.getTrailingComments?.(node), 'trailing');

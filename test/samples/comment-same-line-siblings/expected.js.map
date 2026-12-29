@@ -5,7 +5,7 @@
     "input.js"
   ],
   "sourcesContent": [
-    "class Foo { a() {} b() { /* in b */ } }\n\nfunction foo() { a(); if (b) { /* in if */ } }\n\na(); b(/* argument */ c); /* after b */ d(); // after d\n\nclass Bar { a = 1; b() { /* in b */ } }\n\nclass Baz { a = () => { /* in a */ }; b = 1; /* after b */ }\n"
+    "class Foo { a() {} b() { /* in b */ } }\n\nfunction foo() { a(); if (b) { /* in if */ } }\n\na(); b(/* argument */ c); /* after b */ d(); // after d\n\nclass Bar { a = 1; b() { /* in b */ } }\n\nclass Baz { a = () => { /* in a */ }; b = 1; /* after b */ }\n\nclass Qux {\n\ta = (\n\t\tb() // next to b\n\t)\n\tc = 1 /* before semicolon */; /* after c */ d = 2;\n}\n"
   ],
-  "mappings": "AAAA,MAAM,GAAG,CAAC,CAAC;CAAC,CAAC,GAAG,CAAC,CAAC;;CAAC,CAAC,GAAG,CAAC;;CAAY,CAAC;AAAC,CAAC;;AAEvC,SAAS,GAAG,GAAG,CAAC;CAAC,CAAC,EAAE,CAAC;;CAAC,EAAE,EAAE,CAAC,EAAE,CAAC;;CAAa,CAAC;AAAC,CAAC;;AAE9C,CAAC,EAAE,CAAC;AAAC,CAAC,gBAAgB,CAAC,CAAC,CAAC;AAAe,CAAC,EAAE,CAAC;;AAE5C,MAAM,GAAG,CAAC,CAAC;CAAC,CAAC,GAAG,CAAC,CAAC;;CAAC,CAAC,GAAG,CAAC;;CAAY,CAAC;AAAC,CAAC;;AAEvC,MAAM,GAAG,CAAC,CAAC;CAAC,CAAC,GAAG,MAAM,CAAC;;CAAY,CAAC,CAAC;;CAAC,CAAC,GAAG,CAAC,CAAC;AAAe,CAAC,AAC5D"
+  "mappings": "AAAA,MAAM,GAAG,CAAC,CAAC;CAAC,CAAC,GAAG,CAAC,CAAC;;CAAC,CAAC,GAAG,CAAC;;CAAY,CAAC;AAAC,CAAC;;AAEvC,SAAS,GAAG,GAAG,CAAC;CAAC,CAAC,EAAE,CAAC;;CAAC,EAAE,EAAE,CAAC,EAAE,CAAC;;CAAa,CAAC;AAAC,CAAC;;AAE9C,CAAC,EAAE,CAAC;AAAC,CAAC,gBAAgB,CAAC,CAAC,CAAC;AAAe,CAAC,EAAE,CAAC;;AAE5C,MAAM,GAAG,CAAC,CAAC;CAAC,CAAC,GAAG,CAAC,CAAC;;CAAC,CAAC,GAAG,CAAC;;CAAY,CAAC;AAAC,CAAC;;AAEvC,MAAM,GAAG,CAAC,CAAC;CAAC,CAAC,GAAG,MAAM,CAAC;;CAAY,CAAC,CAAC;;CAAC,CAAC,GAAG,CAAC,CAAC;AAAe,CAAC;;AAE5D,MAAM,GAAG,CAAC,CAAC;CACV,CAAC,GACA,CAAC,EAAE;CACH,AACD,CAAC,GAAG,CAAC,wBAAwB;CAAe,CAAC,GAAG,CAAC,CAAC;AACnD,CAAC,AACD"
 }
