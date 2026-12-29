@@ -643,14 +643,17 @@ export default (options = {}) => {
 
 			context.write(` ${node.operator} `);
 
+			const wrap = operand_needs_wrap(node.right, node, true);
+
 			// TypeScript takes the first `<` in `a << (b as T<U>)` to be the start of type arguments
 			const wrap_twice =
 				node.operator === '<<' &&
-				(node.right.type === 'TSAsExpression' || node.right.type === 'TSSatisfiesExpression') &&
-				can_contain_type_arguments(node.right.typeAnnotation);
+				// a sequence expression always prints its own parentheses
+				(wrap || node.right.type === 'SequenceExpression') &&
+				starts_with_type_arguments(node.right);
 
 			if (wrap_twice) context.write('(');
-			maybe_wrap(context, node.right, operand_needs_wrap(node.right, node, true));
+			maybe_wrap(context, node.right, wrap);
 			if (wrap_twice) context.write(')');
 		},
 
@@ -2878,6 +2881,39 @@ function starts_with_greater_than(node) {
 function can_contain_type_arguments(type) {
 	if (type.type === 'TSTypeReference') return !!type.typeArguments;
 	return !/Keyword$|^TS(Literal|This)Type$/.test(type.type);
+}
+
+/**
+ * Whether printing `node` would start with something like `a as T<U>` or `a<T>`, without parentheses
+ * @param {TSESTree.Node} node
+ * @returns {boolean}
+ */
+function starts_with_type_arguments(node) {
+	switch (node.type) {
+		case 'TSAsExpression':
+		case 'TSSatisfiesExpression':
+			return can_contain_type_arguments(node.typeAnnotation);
+		case 'TSInstantiationExpression':
+			return true;
+		case 'CallExpression':
+			return !!node.typeArguments || starts_with_type_arguments(node.callee);
+		case 'TaggedTemplateExpression':
+			return !!node.typeArguments || starts_with_type_arguments(node.tag);
+		case 'MemberExpression':
+			return starts_with_type_arguments(node.object);
+		case 'ChainExpression':
+		case 'TSNonNullExpression':
+			return starts_with_type_arguments(node.expression);
+		case 'BinaryExpression':
+		case 'LogicalExpression':
+			return !operand_needs_wrap(node.left, node, false) && starts_with_type_arguments(node.left);
+		case 'ConditionalExpression':
+			return starts_with_type_arguments(node.test);
+		case 'SequenceExpression':
+			return node.expressions.some(starts_with_type_arguments);
+		default:
+			return false;
+	}
 }
 
 /**
