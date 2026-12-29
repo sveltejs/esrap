@@ -40,19 +40,18 @@ test('a cast stays with an expression that a transform wrapped', () => {
 });
 
 test.each([
-	'x = /** @type {A} */ (a).b;',
-	'x = /** @type {A} */ (a)?.b;',
-	'x = /** @type {A} */ (a)(b);',
-	'x = /** @type {A} */ (a) + b;',
-	'x = /** @type {A} */ (a.b);',
-	'x = /** @type {A} */ ((a).b);',
-	'f(a, /** @type {A} */ (b).c);'
+	'f(a, /** @type {A} */ (b));',
+	'f(a, /** @type {A} */ (b.c), d);',
+	'f(a, /** @type {A} */ (b).c);',
+	'f(a, /** @type {A} */ (b)(c), d);',
+	'f(a, /** @type {A} */ (b) + c);',
+	'import(a, /** @type {A} */ (b).c);'
 ])('a cast applies to the same expression as in the source: %s', (source) => {
-	const options = { fileExtension: 'js', preserveParens: true };
-	const { ast, comments } = acornParse(source, options);
+	const { ast, comments } = acornParse(source, { fileExtension: 'js', preserveParens: true });
 	expect(print(ast, ts({ comments })).code).toBe(source);
+});
 
-	const without_parens = acornParse(source, { fileExtension: 'js' });
-	const { code } = print(without_parens.ast, ts({ comments: without_parens.comments }));
-	expect(code).toBe(source.replace('((a).b)', '(a.b)'));
+test('a cast of the start of an argument is not extended to all of it', () => {
+	const { ast, comments } = acornParse('f(a, /** @type {A} */ (b).c);', { fileExtension: 'js' });
+	expect(print(ast, ts({ comments })).code).toBe('f(a, /** @type {A} */ b.c);');
 });

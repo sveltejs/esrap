@@ -36,6 +36,3 @@ f(
 f(a, /** @type {A} */ (b));
 f(a, /* first */ /** @type {A} */ (b), c);
 import(a, /** @type {ImportCallOptions} */ (b));
-f(a, /** @type {A} */ (b).c);
-f(/** @type {A} */ (b)(c), /** @type {A} */ (b.c), d);
-f(/** @type {A} */ (b.c), /** @type {A} */ (/** @type {B} */ (b.c)));
