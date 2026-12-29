@@ -2868,20 +2868,28 @@ function visit_without_decorators(context, node) {
 
 /**
  * Acorn produces a `ClassExpression` for the declaration in `export default @dec class A {}`.
- * Treating it as an expression would remove the `A` binding from the module. A parenthesized
- * class can't be mistaken for one, since its `)` makes the export end after the class.
+ * Treating it as an expression would remove the `A` binding from the module. The AST of
+ * `export default (@dec class A {})` is the same, except for the space its parentheses take up.
  * @param {TSESTree.ExportDefaultDeclaration} node
  */
 function is_mislabelled_class_declaration(node) {
 	const d = node.declaration;
 
+	if (
+		/** @type {string} */ (d.type) !== 'ClassExpression' ||
+		!('decorators' in d) ||
+		!(d.decorators?.length > 0)
+	) {
+		return false;
+	}
+
+	if (!d.loc || !node.loc) return true;
+
 	return (
-		/** @type {string} */ (d.type) === 'ClassExpression' &&
-		'decorators' in d &&
-		d.decorators?.length > 0 &&
-		!!d.loc &&
-		!!node.loc &&
-		!before(d.loc.end, node.loc.end)
+		!before(d.loc.end, node.loc.end) ||
+		// not a `)` but a `;`, if there is no space for a `(` either
+		(d.loc.start.line === node.loc.start.line &&
+			d.loc.start.column === node.loc.start.column + 'export default '.length)
 	);
 }
 
@@ -2973,15 +2981,12 @@ function leads_with_curly_or_keyword(node, allow_object = false) {
 				node = node.argument;
 				continue;
 
+			case 'TSAsExpression':
+			case 'TSSatisfiesExpression':
 			case 'TSNonNullExpression':
 				if (EXPRESSIONS_PRECEDENCE[node.expression.type] < EXPRESSIONS_PRECEDENCE[node.type]) {
 					return false;
 				}
-				node = node.expression;
-				continue;
-
-			case 'TSAsExpression':
-			case 'TSSatisfiesExpression':
 				node = node.expression;
 				continue;
 

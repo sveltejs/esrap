@@ -32,7 +32,27 @@ for (const [name, language] of Object.entries({ ts, tsx })) {
 }
 
 test('a decorated class declaration that Acorn parses as an expression keeps its binding', () => {
+	for (const semicolon of ['', ';', ' ;']) {
+		const { ast } = acornParse(`export default @decorate class Inner {}${semicolon}\nnew Inner();`);
+
+		expect(print(ast, ts()).code).toBe('@decorate\nexport default class Inner {};\n\nnew Inner();');
+	}
+});
+
+test.each([
+	'(function () {} || a) as any',
+	'(class {} ? 1 : 2) satisfies any',
+	'(class {} ? 1 : 2)!'
+])('does not parenthesize %s twice', (expression) => {
+	const source = `export default ${expression};`;
+	expect(print(acornParse(source).ast, ts()).code).toBe(source);
+});
+
+test('a decorated class without a location keeps its binding', () => {
 	const { ast } = acornParse('export default @decorate class Inner {}\nnew Inner();');
+	const node = /** @type {any} */ (ast.body[0]);
+	delete node.loc;
+	delete node.declaration.loc;
 
 	expect(print(ast, ts()).code).toBe('@decorate\nexport default class Inner {};\n\nnew Inner();');
 });
