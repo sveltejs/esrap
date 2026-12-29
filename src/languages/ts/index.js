@@ -317,6 +317,9 @@ export default (options = {}) => {
 		}
 	}
 
+	/** @type {TSESTree.Program | null} */
+	let program = null;
+
 	/**
 	 * Set `comment_index` to be the first comment after `start`.
 	 * Most of the time this is already correct, but if nodes
@@ -1300,9 +1303,11 @@ export default (options = {}) => {
 
 		ExportDefaultDeclaration(node, context) {
 			const d = node.declaration;
+			const is_expression =
+				d.type in EXPRESSIONS_PRECEDENCE && !is_mislabelled_class_declaration(d, program);
 
-			// ClassDeclaration/ClassExpression decorators should be printed before `export`
-			if ('decorators' in d) {
+			// Declaration decorators precede `export`; expression decorators stay inside the parens.
+			if (!is_expression && 'decorators' in d) {
 				block_decorators(context, {
 					...d,
 					// @ts-expect-error we need to prevent a mapping being added for the end of the declaration
@@ -1319,7 +1324,11 @@ export default (options = {}) => {
 				flush_comments_until(context, null, d.loc.start, true, false);
 			}
 
-			visit_without_decorators(context, d);
+			if (is_expression) {
+				maybe_wrap(context, d, leads_with_curly_or_keyword(d, true));
+			} else {
+				visit_without_decorators(context, d);
+			}
 
 			if (node.declaration.type !== 'FunctionDeclaration') {
 				context.write(';');
@@ -1684,6 +1693,7 @@ export default (options = {}) => {
 		},
 
 		Program(node, context) {
+			program = node;
 			body(context, node);
 		},
 
@@ -2860,6 +2870,66 @@ function visit_without_decorators(context, node) {
 	}
 }
 
+/**
+ * Acorn produces a `ClassExpression` for the declaration in `export default @dec class A {}`.
+ * Treating it as an expression would remove the `A` binding from the module. Its AST can't be told
+ * apart from that of `export default (@dec class A {})`, unless there already is another `A`.
+ * @param {TSESTree.Node} node
+ * @param {TSESTree.Program | null} program
+ */
+function is_mislabelled_class_declaration(node, program) {
+	if (node.type !== 'ClassExpression' || !(node.decorators?.length > 0)) return false;
+
+	const name = node.id?.name;
+	return !name || !program?.body.some((statement) => declares(statement, name));
+}
+
+/**
+ * Whether a statement, declaration or pattern creates a binding that a class can't share
+ * @param {any} node
+ * @param {string} name
+ * @returns {boolean}
+ */
+function declares(node, name) {
+	switch (node?.type) {
+		case 'Identifier':
+			return node.name === name;
+
+		case 'ExportNamedDeclaration':
+			return declares(node.declaration, name);
+
+		case 'ImportDeclaration':
+			return node.specifiers.some((/** @type {any} */ child) => declares(child.local, name));
+
+		case 'VariableDeclaration':
+			return node.declarations.some((/** @type {any} */ child) => declares(child.id, name));
+
+		case 'FunctionDeclaration':
+		case 'ClassDeclaration':
+		case 'TSDeclareFunction':
+		case 'TSEnumDeclaration':
+		case 'TSImportEqualsDeclaration':
+			return declares(node.id, name);
+
+		case 'ObjectPattern':
+			return node.properties.some((/** @type {any} */ child) =>
+				declares(child.type === 'Property' ? child.value : child, name)
+			);
+
+		case 'ArrayPattern':
+			return node.elements.some((/** @type {any} */ child) => declares(child, name));
+
+		case 'AssignmentPattern':
+			return declares(node.left, name);
+
+		case 'RestElement':
+			return declares(node.argument, name);
+
+		default:
+			return false;
+	}
+}
+
 /** @param {TSESTree.Node} node */
 function has_call_expression(node) {
 	while (node) {
@@ -2881,13 +2951,15 @@ function has_call_expression(node) {
  * parenthesization the visitors apply, so it stops as soon as a child position
  * would already be wrapped.
  * @param {TSESTree.Node} node
+ * @param {boolean} allow_object An object can start a default export, but not an expression statement.
  * @returns {boolean}
  */
-function leads_with_curly_or_keyword(node) {
+function leads_with_curly_or_keyword(node, allow_object = false) {
 	while (node) {
 		switch (node.type) {
 			case 'ObjectExpression':
 			case 'ObjectPattern':
+				return !allow_object;
 			case 'FunctionExpression':
 			case 'ClassExpression':
 				return true;
@@ -2949,6 +3021,9 @@ function leads_with_curly_or_keyword(node) {
 			case 'TSAsExpression':
 			case 'TSSatisfiesExpression':
 			case 'TSNonNullExpression':
+				if (EXPRESSIONS_PRECEDENCE[node.expression.type] < EXPRESSIONS_PRECEDENCE[node.type]) {
+					return false;
+				}
 				node = node.expression;
 				continue;
 
