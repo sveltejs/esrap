@@ -289,6 +289,7 @@ export class Context {
  *   pending_first: number,
  *   pending: number,
  *   leading: number,
+ *   leading_newline: string,
  *   started: boolean,
  *   spaces: number,
  *   breaks: Break[] | null
@@ -329,8 +330,9 @@ export class Printer {
 	/** The first location that comes after the pending whitespace */
 	#pending_first = 0;
 
-	/** Whitespace before the first thing in a scope is left to `_put` */
+	/** Whitespace before the first thing in a scope is left to `_put`, but has the indentation of that thing */
 	#leading = 0;
+	#leading_newline = '';
 	#started = true;
 
 	/** How many times `space` had an effect, as they don't count towards the size */
@@ -400,15 +402,17 @@ export class Printer {
 		this.#pending |= flag;
 	}
 
-	#flush() {
+	/** @param {string} newline */
+	#flush(newline = this.#newline) {
 		const pending = this.#pending;
 		this.#pending = 0;
 
 		if (!this.#started) {
 			this.#started = true;
 			this.#leading = pending;
+			this.#leading_newline = newline;
 		} else if (pending & NEWLINE) {
-			const str = pending & MARGIN ? '\n' + this.#newline : this.#newline;
+			const str = pending & MARGIN ? '\n' + newline : newline;
 			this.code += str;
 			this.#gaps[this.#pending_first] += str.length;
 
@@ -512,6 +516,7 @@ export class Printer {
 			pending_first: this.#pending_first,
 			pending: this.#pending,
 			leading: this.#leading,
+			leading_newline: this.#leading_newline,
 			started: this.#started,
 			spaces: this.#spaces,
 			breaks: this.#breaks
@@ -539,6 +544,7 @@ export class Printer {
 			pending_first,
 			pending,
 			leading,
+			leading_newline,
 			started,
 			spaces,
 			breaks
@@ -550,6 +556,7 @@ export class Printer {
 		scope.pending_first = this.#pending_first;
 		scope.pending = this.#pending;
 		scope.leading = this.#leading;
+		scope.leading_newline = this.#leading_newline;
 		scope.started = this.#started;
 		scope.spaces = this.#spaces;
 		scope.breaks = this.#breaks;
@@ -560,6 +567,7 @@ export class Printer {
 		this.#pending_first = pending_first;
 		this.#pending = pending;
 		this.#leading = leading;
+		this.#leading_newline = leading_newline;
 		this.#started = started;
 		this.#spaces = spaces;
 		this.#breaks = breaks;
@@ -572,6 +580,7 @@ export class Printer {
 		const { length } = this.#indent;
 
 		for (const scope of scopes) {
+			scope.leading_newline = scope.leading_newline.slice(0, -length || undefined);
 			if (!scope.breaks) continue;
 
 			let removed = 0;
@@ -607,7 +616,7 @@ export class Printer {
 
 		if (scope.started) {
 			this.#pending |= scope.leading;
-			if (this.#pending !== 0 || !this.#started) this.#flush();
+			if (this.#pending !== 0 || !this.#started) this.#flush(scope.leading_newline);
 
 			if (scope.breaks) {
 				for (const item of scope.breaks) item.end += this.code.length;

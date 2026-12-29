@@ -333,3 +333,20 @@ test.each([
 	expect(collected.code).toBe(direct.code);
 	expect(collected.map.mappings).toBe(direct.map.mappings);
 });
+
+test.each([
+	['tuple', (/** @type {string} */ a) => `type T = [${a}];`],
+	['type argument', (/** @type {string} */ a) => `type T = Foo<${a}>;`],
+	['union', (/** @type {string} */ a) => `type T = (${a.replace('|', '&')}) | ${a};`],
+	['call', (/** @type {string} */ a) => `foo(b as [${a}], c);`],
+	['nested', (/** @type {string} */ a) => `type T = [[Foo<${a}>], ${a}];`]
+])('keeps the indentation of content that starts with a newline (%s)', (_, wrap) => {
+	const long = 'A'.repeat(33);
+	const { ast } = acornParse(wrap(`${long} | ${long}`));
+
+	const direct = print(ast, ts());
+	const collected = print(ast, { ...ts() });
+
+	expect(direct.code).toBe(collected.code);
+	expect(direct.map.mappings).toBe(collected.map.mappings);
+});
