@@ -819,7 +819,14 @@ export default (options = {}) => {
 			if (node.left.type === 'VariableDeclaration') {
 				write_for_head_declaration(node.left, context);
 			} else {
-				context.visit(node.left);
+				// `for (async of` is reserved for arrow functions
+				const is_async =
+					node.type === 'ForOfStatement' &&
+					!node.await &&
+					node.left.type === 'Identifier' &&
+					node.left.name === 'async';
+
+				maybe_wrap(context, node.left, is_async || needs_leading_parens(node.left, false));
 			}
 
 			context.write(node.type === 'ForInStatement' ? ' in ' : ' of ');
@@ -1386,7 +1393,7 @@ export default (options = {}) => {
 		ExpressionStatement(node, context) {
 			// Avoid turning expressions into declarations or directives.
 			const wrap =
-				leads_with_curly_or_keyword(node.expression) ||
+				needs_leading_parens(node.expression, true) ||
 				(node.expression.type === 'Literal' &&
 					typeof node.expression.value === 'string' &&
 					(!('directive' in node) || typeof node.directive !== 'string'));
@@ -1402,7 +1409,11 @@ export default (options = {}) => {
 				if (node.init.type === 'VariableDeclaration') {
 					write_for_head_declaration(node.init, context, true);
 				} else {
-					maybe_wrap(context, node.init, contains_in_operator(node.init));
+					maybe_wrap(
+						context,
+						node.init,
+						contains_in_operator(node.init) || needs_leading_parens(node.init, false)
+					);
 				}
 			}
 
@@ -2875,91 +2886,107 @@ function has_call_expression(node) {
 }
 
 /**
- * True when printing `node` as an expression statement would begin with `{`,
- * `function`, or `class` — which the parser would misread as a block, function
- * declaration, or class declaration. Walks the left spine following the same
- * parenthesization the visitors apply, so it stops as soon as a child position
- * would already be wrapped.
+ * The child that the output of `node` starts with, or `null` if there is none
+ * or if the visitors parenthesize it.
  * @param {TSESTree.Node} node
+ * @returns {TSESTree.Node | null}
+ */
+function get_leading_child(node) {
+	switch (node.type) {
+		case 'BinaryExpression':
+		case 'LogicalExpression':
+			return operand_needs_wrap(node.left, node, false) ? null : node.left;
+
+		case 'AssignmentExpression':
+			return is_cast(node.left) ? null : node.left;
+
+		case 'ConditionalExpression':
+			return EXPRESSIONS_PRECEDENCE[node.test.type] <= EXPRESSIONS_PRECEDENCE.ConditionalExpression
+				? null
+				: node.test;
+
+		case 'MemberExpression':
+			return get_unwrapped_operand(node.object, EXPRESSIONS_PRECEDENCE.MemberExpression);
+
+		case 'CallExpression':
+			return get_unwrapped_operand(node.callee, EXPRESSIONS_PRECEDENCE.CallExpression);
+
+		case 'TaggedTemplateExpression':
+			return get_unwrapped_operand(node.tag, EXPRESSIONS_PRECEDENCE.CallExpression);
+
+		case 'UpdateExpression':
+			return node.prefix
+				? null
+				: get_unwrapped_operand(node.argument, EXPRESSIONS_PRECEDENCE.UpdateExpression);
+
+		case 'TSAsExpression':
+		case 'TSSatisfiesExpression':
+			return EXPRESSIONS_PRECEDENCE[node.expression.type] < EXPRESSIONS_PRECEDENCE[node.type]
+				? null
+				: node.expression;
+
+		case 'TSNonNullExpression':
+		case 'TSInstantiationExpression':
+			return get_unwrapped_operand(node.expression, EXPRESSIONS_PRECEDENCE[node.type]);
+
+		case 'ChainExpression':
+			return node.expression;
+
+		// a sequence expression always prints its own wrapping parens
+		default:
+			return null;
+	}
+}
+
+/**
+ * @param {TSESTree.Node} node
+ * @param {number} precedence
+ */
+function get_unwrapped_operand(node, precedence) {
+	return node.type === 'ChainExpression' || EXPRESSIONS_PRECEDENCE[node.type] < precedence
+		? null
+		: node;
+}
+
+/**
+ * Whether `node` needs parentheses because of what it starts with. In a statement, `{`,
+ * `function`, or `class` would be misread as a block, function declaration, or class
+ * declaration. Outside strict mode `let` can be an identifier, but not everywhere: `let[` starts
+ * a declaration in a statement, as does (almost) any `let` in the head of a `for` loop.
+ * @param {TSESTree.Node} node
+ * @param {boolean} is_statement
  * @returns {boolean}
  */
-function leads_with_curly_or_keyword(node) {
-	while (node) {
-		switch (node.type) {
+function needs_leading_parens(node, is_statement) {
+	/** @type {TSESTree.Node | null} */
+	let parent = null;
+	/** @type {TSESTree.Node | null} */
+	let current = node;
+
+	while (current) {
+		switch (current.type) {
 			case 'ObjectExpression':
 			case 'ObjectPattern':
 			case 'FunctionExpression':
 			case 'ClassExpression':
-				return true;
+				return is_statement;
 
-			case 'BinaryExpression':
-			case 'LogicalExpression':
-				if (operand_needs_wrap(node.left, node, false)) return false;
-				node = node.left;
-				continue;
+			case 'Identifier':
+				if (current.name !== 'let') return false;
+				if (!is_statement) return true;
 
-			case 'AssignmentExpression':
-				node = node.left;
-				continue;
-
-			case 'ConditionalExpression':
-				if (
-					EXPRESSIONS_PRECEDENCE[node.test.type] <= EXPRESSIONS_PRECEDENCE.ConditionalExpression
-				) {
-					return false;
-				}
-				node = node.test;
-				continue;
-
-			case 'MemberExpression':
-				if (
-					/** @type {string} */ (node.object.type) === 'ChainExpression' ||
-					EXPRESSIONS_PRECEDENCE[node.object.type] < EXPRESSIONS_PRECEDENCE.MemberExpression
-				) {
-					return false;
-				}
-				node = node.object;
-				continue;
-
-			case 'CallExpression':
-				if (
-					/** @type {string} */ (node.callee.type) === 'ChainExpression' ||
-					EXPRESSIONS_PRECEDENCE[node.callee.type] < EXPRESSIONS_PRECEDENCE.CallExpression
-				) {
-					return false;
-				}
-				node = node.callee;
-				continue;
-
-			case 'TaggedTemplateExpression':
-				if (
-					/** @type {string} */ (node.tag.type) === 'ChainExpression' ||
-					EXPRESSIONS_PRECEDENCE[node.tag.type] < EXPRESSIONS_PRECEDENCE.CallExpression
-				) {
-					return false;
-				}
-				node = node.tag;
-				continue;
-
-			case 'UpdateExpression':
-				if (node.prefix) return false;
-				node = node.argument;
-				continue;
-
-			case 'TSAsExpression':
-			case 'TSSatisfiesExpression':
-			case 'TSNonNullExpression':
-				node = node.expression;
-				continue;
-
-			// a sequence expression always prints its own wrapping parens
-			case 'SequenceExpression':
-				return false;
-
-			default:
-				return false;
+				return (
+					(parent?.type === 'MemberExpression' && parent.computed && !parent.optional) ||
+					// TypeScript takes `let as` to be the declaration of a variable called `as`
+					parent?.type === 'TSAsExpression' ||
+					parent?.type === 'TSSatisfiesExpression'
+				);
 		}
+
+		parent = current;
+		current = get_leading_child(current);
 	}
+
 	return false;
 }
 
