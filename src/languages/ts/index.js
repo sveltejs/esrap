@@ -261,6 +261,51 @@ function write_comment(comment, context) {
 }
 
 /**
+ * Where a statement or class member starts in the source. If it was added
+ * by a transform, it can still contain nodes that have a location.
+ * @param {any} node
+ * @returns {{ line: number, column: number } | null}
+ */
+function get_source_start(node) {
+	if (!node) return null;
+	if (node.loc) return node.loc.start;
+
+	if (Array.isArray(node.body)) {
+		for (const child of node.body) {
+			const start = get_source_start(child);
+			if (start) return start;
+		}
+
+		return null;
+	}
+
+	return (node.key?.loc ?? node.typeAnnotation?.loc ?? node.value?.loc)?.start ?? null;
+}
+
+/**
+ * Whether `node` is followed by the end of a tag or of the braces around it
+ * @param {TSESTree.Node} node
+ * @param {TSESTree.Node} parent
+ */
+function is_last_in_jsx_delimiters(node, parent) {
+	switch (parent.type) {
+		case 'JSXExpressionContainer':
+		case 'JSXSpreadChild':
+		case 'JSXSpreadAttribute':
+			return node.type !== 'JSXEmptyExpression';
+
+		case 'JSXOpeningElement':
+			return node === (parent.attributes.at(-1) ?? parent.typeArguments ?? parent.name);
+
+		case 'JSXClosingElement':
+			return true;
+
+		default:
+			return false;
+	}
+}
+
+/**
  * @param {Context} context
  * @param {string} token
  * @param {TSESTree.Node} node
@@ -285,6 +330,15 @@ export default (options = {}) => {
 	const parenthesized_sequences = new Set();
 
 	let comment_index = 0;
+
+	/** How many times `comment_index` was set to the start of a body */
+	let located_bodies = 0;
+
+	/**
+	 * The start of whatever follows the current statement or class member
+	 * @type {{ line: number, column: number } | null}
+	 */
+	let comment_boundary = null;
 
 	/** @type {TSESTree.Node | null} */
 	let parent = null;
@@ -328,6 +382,8 @@ export default (options = {}) => {
 			comment_index = comments.length;
 			return;
 		}
+
+		located_bodies += 1;
 
 		let previous = comments[comment_index - 1];
 		let comment = comments[comment_index];
@@ -565,6 +621,19 @@ export default (options = {}) => {
 	 * @param {TSESTree.Node & { body: TSESTree.Node[] }} node
 	 */
 	function body(context, node) {
+		const previous_comment_index = comment_index;
+		const previous_located_bodies = located_bodies;
+		const previous_comment_boundary = comment_boundary;
+
+		// For each child, where the comments that belong to it end at the latest
+		const boundaries = new Array(node.body.length);
+		let boundary = node.loc?.end ?? comment_boundary;
+
+		for (let i = node.body.length - 1; i >= 0; i -= 1) {
+			boundaries[i] = boundary;
+			boundary = get_source_start(node.body[i]) ?? boundary;
+		}
+
 		reset_comment_index(node);
 
 		/** @type {string | null} */
@@ -574,6 +643,8 @@ export default (options = {}) => {
 		for (let i = 0; i < node.body.length; i += 1) {
 			const child = node.body[i];
 			if (child.type === 'EmptyStatement') continue;
+
+			comment_boundary = boundaries[i];
 
 			const child_context = context.new();
 			child_context.visit(child);
@@ -588,11 +659,11 @@ export default (options = {}) => {
 
 			context.append(child_context);
 
-			flush_trailing_comments(
-				context,
-				child.loc?.end || null,
-				node.body[i + 1]?.loc?.end ?? node.loc?.end ?? null
-			);
+			// a class field added by a transform can contain nodes from the source
+			const { loc, value, typeAnnotation, key } = /** @type {any} */ (child);
+			const end = (loc ?? (value ?? typeAnnotation ?? key)?.loc)?.end;
+
+			if (end) flush_trailing_comments(context, end, boundaries[i]);
 
 			prev_type = child.type;
 			prev_multiline = child_context.multiline;
@@ -606,7 +677,12 @@ export default (options = {}) => {
 				node.loc.end,
 				false
 			);
+		} else if (located_bodies === previous_located_bodies) {
+			// this was added by a transform, the comments belong to whatever comes next
+			comment_index = previous_comment_index;
 		}
+
+		comment_boundary = previous_comment_boundary;
 	}
 
 	const shared = {
@@ -993,11 +1069,13 @@ export default (options = {}) => {
 
 			context.write(';');
 
-			flush_trailing_comments(
-				context,
-				(node.value ?? node.typeAnnotation ?? node.key).loc?.end ?? null,
-				null
-			);
+			if (node.loc) {
+				flush_trailing_comments(
+					context,
+					(node.value ?? node.typeAnnotation ?? node.key).loc?.end ?? null,
+					node.loc.end
+				);
+			}
 		},
 
 		/**
@@ -1122,6 +1200,19 @@ export default (options = {}) => {
 			// are JSX text rather than a comment
 			if (node.type === 'JSXEmptyExpression' && node.loc) {
 				flush_comments_until(context, null, node.loc.end, false);
+			}
+
+			// likewise for comments before the closing brace or the end of a tag
+			if (parent?.loc && is_last_in_jsx_delimiters(node, parent)) {
+				flush_trailing_comments(context, node.loc?.end ?? null, parent.loc.end);
+
+				if (
+					comments[comment_index]?.loc &&
+					before(comments[comment_index].loc.start, parent.loc.end)
+				) {
+					context.newline();
+					flush_comments_until(context, null, parent.loc.end, false);
+				}
 			}
 
 			write_additional_comments(context, options.getTrailingComments?.(node), 'trailing');
