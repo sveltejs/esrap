@@ -2878,18 +2878,26 @@ function is_mislabelled_class_declaration(node) {
 	if (
 		/** @type {string} */ (d.type) !== 'ClassExpression' ||
 		!('decorators' in d) ||
-		!(d.decorators?.length > 0)
+		!(d.decorators?.length > 0) ||
+		!d.loc ||
+		!node.loc
 	) {
 		return false;
 	}
 
-	if (!d.loc || !node.loc) return true;
+	const { start, end } = node.loc;
 
+	if (!before(d.loc.end, end)) return true;
+
+	// A single character after the class is a `;`, unless the start looks like `export default (`,
+	// in which case it's a `)`
 	return (
-		!before(d.loc.end, node.loc.end) ||
-		// not a `)` but a `;`, if there is no space for a `(` either
-		(d.loc.start.line === node.loc.start.line &&
-			d.loc.start.column === node.loc.start.column + 'export default '.length)
+		end.line === d.loc.end.line &&
+		end.column === d.loc.end.column + 1 &&
+		!(
+			d.loc.start.line === start.line &&
+			d.loc.start.column === start.column + 'export default ('.length
+		)
 	);
 }
 

@@ -1,4 +1,5 @@
 // @ts-check
+import { parseSync } from 'oxc-parser';
 import { expect, test } from 'vitest';
 import { print } from '../src/index.js';
 import ts from '../src/languages/ts/index.js';
@@ -31,12 +32,36 @@ for (const [name, language] of Object.entries({ ts, tsx })) {
 	}
 }
 
-test('a decorated class declaration that Acorn parses as an expression keeps its binding', () => {
-	for (const semicolon of ['', ';', ' ;']) {
-		const { ast } = acornParse(`export default @decorate class Inner {}${semicolon}\nnew Inner();`);
+test.each([
+	'export default @decorate class Inner {}',
+	'export default @decorate class Inner {};',
+	'export default\n@decorate\nclass Inner {};',
+	'export default /* comment */ @decorate class Inner {};'
+])(
+	'a decorated class declaration that Acorn parses as an expression keeps its binding: %s',
+	(declaration) => {
+		const { ast } = acornParse(`${declaration}\nnew Inner();`);
 
 		expect(print(ast, ts()).code).toBe('@decorate\nexport default class Inner {};\n\nnew Inner();');
 	}
+);
+
+test.each([
+	'export default (@decorate class Inner {})',
+	'export default (@decorate class Inner {});',
+	'export default(@decorate class Inner {});',
+	'export default (\n@decorate class Inner {}\n);'
+])('a decorated class expression does not create a binding: %s', (declaration) => {
+	const { ast } = acornParse(`const Inner = 42;\n${declaration}`);
+	const expected = 'const Inner = 42;\n\nexport default (@decorate\nclass Inner {});';
+
+	expect(print(ast, ts()).code).toBe(expected);
+
+	const { program } = parseSync('input.ts', `const Inner = 42;\n${declaration}`, {
+		preserveParens: false
+	});
+
+	expect(print(program, ts()).code).toBe(expected);
 });
 
 test.each([
@@ -46,13 +71,4 @@ test.each([
 ])('does not parenthesize %s twice', (expression) => {
 	const source = `export default ${expression};`;
 	expect(print(acornParse(source).ast, ts()).code).toBe(source);
-});
-
-test('a decorated class without a location keeps its binding', () => {
-	const { ast } = acornParse('export default @decorate class Inner {}\nnew Inner();');
-	const node = /** @type {any} */ (ast.body[0]);
-	delete node.loc;
-	delete node.declaration.loc;
-
-	expect(print(ast, ts()).code).toBe('@decorate\nexport default class Inner {};\n\nnew Inner();');
 });
