@@ -8,4 +8,5 @@ minimumReleaseAgeExclude:
   - prettier-plugin-svelte
   - svelte-check
   - esm-env
-blockExoticSubdeps: true
+allowBuilds:
+  esbuild: false
