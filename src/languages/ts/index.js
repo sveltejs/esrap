@@ -229,6 +229,38 @@ function has_unbroken_optional_chain(node) {
 	}
 }
 
+/**
+ * The child that `node` starts with, ignoring parentheses
+ * @param {TSESTree.Node} node
+ * @returns {TSESTree.Node | null}
+ */
+function get_first_child(node) {
+	switch (node.type) {
+		case 'MemberExpression':
+			return node.object;
+		case 'CallExpression':
+			return node.callee;
+		case 'TaggedTemplateExpression':
+			return node.tag;
+		case 'BinaryExpression':
+		case 'LogicalExpression':
+		case 'AssignmentExpression':
+			return node.left;
+		case 'ConditionalExpression':
+			return node.test;
+		case 'UpdateExpression':
+			return node.prefix ? null : node.argument;
+		case 'ChainExpression':
+		case 'TSAsExpression':
+		case 'TSSatisfiesExpression':
+		case 'TSNonNullExpression':
+		case 'TSInstantiationExpression':
+			return node.expression;
+		default:
+			return null;
+	}
+}
+
 /** @param {BaseComment} comment */
 function is_jsdoc_type_comment(comment) {
 	return (
@@ -354,20 +386,50 @@ export default (options = {}) => {
 		return !!(comment?.loc && node.loc && before(comment.loc.start, node.loc.start));
 	}
 
-	/**
-	 * The first pending comment that casts `node`, if any
-	 * @param {TSESTree.Node} node
-	 */
-	function get_leading_type_cast(node) {
-		if (!node.loc || !can_have_jsdoc_type_cast(node, parent)) return null;
+	/** @param {TSESTree.Node} node */
+	function has_leading_type_cast(node) {
+		if (!node.loc || !can_have_jsdoc_type_cast(node, parent)) return false;
 
 		for (let i = comment_index; i < comments.length; i += 1) {
 			const comment = comments[i];
 			if (!comment.loc || !before(comment.loc.start, node.loc.start)) break;
-			if (is_jsdoc_type_comment(comment)) return comment;
+			if (is_jsdoc_type_comment(comment)) return true;
 		}
 
-		return null;
+		return false;
+	}
+
+	/**
+	 * Whether a pending cast applies to the start of `node` rather than all of it, which is
+	 * the case if it's followed by `(a).b` rather than `(a.b)`. Without `ParenthesizedExpression` nodes, the only trace of
+	 * the parentheses is that `a` starts after `(a).b` does.
+	 * @param {TSESTree.Node} node
+	 */
+	function is_cast_of_first_child(node) {
+		/** @type {{ line: number, column: number } | null} */
+		let cast_end = null;
+
+		for (let i = comment_index; i < comments.length; i += 1) {
+			const comment = comments[i];
+			if (!comment.loc || !before(comment.loc.start, node.loc.start)) break;
+			if (cast_end) return false;
+			if (is_jsdoc_type_comment(comment)) cast_end = comment.loc.end;
+		}
+
+		if (!cast_end) return false;
+
+		for (let child = get_first_child(node); child?.loc; child = get_first_child(child)) {
+			if (/** @type {string} */ (child.type) === 'ParenthesizedExpression') return true;
+
+			if (before(node.loc.start, child.loc.start)) {
+				// if there is space for another parenthesis, it belongs to the cast
+				return (
+					cast_end.line === node.loc.start.line && node.loc.start.column - cast_end.column <= 1
+				);
+			}
+		}
+
+		return false;
 	}
 
 	/**
@@ -527,16 +589,21 @@ export default (options = {}) => {
 
 			if (!is_last) context.write(',');
 
-			if (comment_index < comments.length) {
+			if (arg.loc && comment_index < comments.length) {
 				// arguments added by a transform have no location
 				let j = i + 1;
 				while (j < args.length && !args[j].loc) j += 1;
 
-				// a cast has to stay with the argument it applies to
-				const cast = j < args.length ? get_leading_type_cast(args[j]) : null;
-				const next = cast?.loc.start ?? args[j]?.loc?.start ?? end;
+				let next = args[j]?.loc?.start ?? end;
 
-				if (next) flush_trailing_comments(context, arg.loc?.end ?? null, next);
+				// a cast has to stay with the expression it applies to
+				for (let k = comment_index; next && k < comments.length; k += 1) {
+					const comment = comments[k];
+					if (!comment.loc || !before(comment.loc.start, next)) break;
+					if (is_jsdoc_type_comment(comment)) next = comment.loc.start;
+				}
+
+				if (next) flush_trailing_comments(context, arg.loc.end, next);
 			}
 
 			if (!is_last) context.append(join);
@@ -1146,13 +1213,11 @@ export default (options = {}) => {
 			let jsdoc_type_casts = 0;
 
 			if (node.loc) {
-				jsdoc_type_casts = flush_comments_until(
-					context,
-					null,
-					node.loc.start,
-					true,
-					has_leading_comment(node) && can_have_jsdoc_type_cast(node, parent)
-				);
+				const can_be_cast = has_leading_comment(node) && can_have_jsdoc_type_cast(node, parent);
+
+				if (!can_be_cast || !is_cast_of_first_child(node)) {
+					jsdoc_type_casts = flush_comments_until(context, null, node.loc.start, true, can_be_cast);
+				}
 
 				// the node starts here unless its decorators are printed later (they
 				// precede `loc.start`) or were printed already and `loc.start` is
@@ -1759,7 +1824,7 @@ export default (options = {}) => {
 				// An explicit `__proto__: value` sets the prototype, unlike shorthand.
 				(!is_proto || node.shorthand) &&
 				// Only casts require expansion; ordinary comments can stay in shorthand.
-				!get_leading_type_cast(value);
+				!has_leading_type_cast(value);
 
 			if (shorthand) {
 				context.visit(node.value);

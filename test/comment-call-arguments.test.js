@@ -23,3 +23,36 @@ test('an import() without a location does not attract comments', () => {
 	delete (/** @type {any} */ (ast.body[0]).expression.loc);
 	expect(print(ast, ts({ comments })).code).toBe("import('a'); // outside");
 });
+
+test('a cast stays with an expression that a transform wrapped', () => {
+	const { ast, comments } = acornParse('import(a, /** @type {ImportCallOptions} */ (b));', {
+		fileExtension: 'js'
+	});
+	const call = /** @type {any} */ (ast.body[0]).expression;
+	call.options = {
+		type: 'ObjectExpression',
+		properties: [{ type: 'SpreadElement', argument: call.options }]
+	};
+
+	expect(print(ast, ts({ comments })).code).toBe(
+		'import(a, { .../** @type {ImportCallOptions} */ (b) });'
+	);
+});
+
+test.each([
+	'x = /** @type {A} */ (a).b;',
+	'x = /** @type {A} */ (a)?.b;',
+	'x = /** @type {A} */ (a)(b);',
+	'x = /** @type {A} */ (a) + b;',
+	'x = /** @type {A} */ (a.b);',
+	'x = /** @type {A} */ ((a).b);',
+	'f(a, /** @type {A} */ (b).c);'
+])('a cast applies to the same expression as in the source: %s', (source) => {
+	const options = { fileExtension: 'js', preserveParens: true };
+	const { ast, comments } = acornParse(source, options);
+	expect(print(ast, ts({ comments })).code).toBe(source);
+
+	const without_parens = acornParse(source, { fileExtension: 'js' });
+	const { code } = print(without_parens.ast, ts({ comments: without_parens.comments }));
+	expect(code).toBe(source.replace('((a).b)', '(a.b)'));
+});
