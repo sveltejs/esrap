@@ -2,7 +2,6 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { minify } from 'oxc-minify';
 import { acornParse } from '../test/common.js';
 
 /**
@@ -57,42 +56,23 @@ const fixtures = {
 		.filter(can_parse)
 };
 
+const src = pathToFileURL(`${process.argv[2]}/src/`);
+const { print } = await import(new URL('index.js', src).href);
+const { default: ts } = await import(new URL('languages/ts/index.js', src).href);
+
 /**
  * Returns a function that prints `input`
- * @type {(input: Input) => (sourcemap: boolean) => Output}
+ * @param {Input} input
+ * @returns {(sourcemap: boolean) => Output}
  */
-let prepare;
+function prepare(input) {
+	const { ast, comments } = parse(input);
 
-const target = process.argv[2];
-
-if (target === 'oxc') {
-	// oxc doesn't expose its codegen on its own. This is the closest thing to it — parsing
-	// is included, so it is an upper bound on the time codegen takes
-	prepare =
-		({ file, source }) =>
-		(sourcemap) => {
-			const result = minify(file, source, {
-				compress: false,
-				mangle: false,
-				codegen: { removeWhitespace: false },
-				sourcemap
-			});
-			return { code: result.code, map: result.map?.mappings };
-		};
-} else {
-	const src = pathToFileURL(`${target}/src/`);
-	const { print } = await import(new URL('index.js', src).href);
-	const { default: ts } = await import(new URL('languages/ts/index.js', src).href);
-
-	prepare = (input) => {
-		const { ast, comments } = parse(input);
-
-		return (sourcemap) => {
-			const result = print(ast, ts({ comments }));
-			// strings are concatenated lazily. Reading a character forces the work to be done
-			result.code.charCodeAt(0);
-			return { code: result.code, map: sourcemap ? result.map.mappings : undefined };
-		};
+	return (sourcemap) => {
+		const result = print(ast, ts({ comments }));
+		// strings are concatenated lazily. Reading a character forces the work to be done
+		result.code.charCodeAt(0);
+		return { code: result.code, map: sourcemap ? result.map.mappings : undefined };
 	};
 }
 
