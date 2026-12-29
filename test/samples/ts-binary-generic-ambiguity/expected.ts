@@ -21,6 +21,12 @@ const cast_add = count as Amount + limit;
 const cast_right = count < (limit as Amount);
 const generic_right = count >> identity<number>;
 const generic_equal = identity<number> === identity;
+const generic_add = (identity<number>) + limit;
+const generic_subtract = (identity<number>) - limit;
+const generic_multiply = identity<number> * limit;
+const nested_less = (count + identity<number>) < limit;
+const nested_add = (count * identity<number>) + limit;
+const unary_greater = (typeof identity<number>) > 'a';
 
 const results = [
 	cast_less,
@@ -36,5 +42,11 @@ const results = [
 	cast_add,
 	cast_right,
 	generic_right,
-	generic_equal
+	generic_equal,
+	generic_add,
+	generic_subtract,
+	generic_multiply,
+	nested_less,
+	nested_add,
+	unary_greater
 ];

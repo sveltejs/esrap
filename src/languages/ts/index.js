@@ -2734,9 +2734,9 @@ function operand_needs_wrap(node, parent, is_right) {
 		);
 	}
 
-	if (!is_right && node.type === 'TSInstantiationExpression') {
-		// Keep relational/shift tokens separate from the preceding type arguments.
-		return parent.operator[0] === '<' || parent.operator[0] === '>';
+	// `f<T> > x`, `f<T> + x` etc are parsed as comparisons rather than type arguments
+	if (!is_right && /^[<>+-]/.test(parent.operator) && ends_with_type_arguments(node)) {
+		return true;
 	}
 
 	// special case where logical expressions and coalesce expressions cannot be mixed,
@@ -2775,6 +2775,28 @@ function operand_needs_wrap(node, parent, is_right) {
 	}
 
 	return OPERATOR_PRECEDENCE[operator] < OPERATOR_PRECEDENCE[parent.operator];
+}
+
+/**
+ * Whether printing `node` as an operand would end with the type arguments of an instantiation
+ * expression (`f<T>`, `a + f<T>`, `typeof f<T>`). Operands that get parenthesized don't count.
+ * @param {TSESTree.Node} node
+ * @returns {boolean}
+ */
+function ends_with_type_arguments(node) {
+	switch (node.type) {
+		case 'TSInstantiationExpression':
+			return true;
+		case 'BinaryExpression':
+			return !operand_needs_wrap(node.right, node, true) && ends_with_type_arguments(node.right);
+		case 'UnaryExpression':
+		case 'AwaitExpression':
+			return ends_with_type_arguments(node.argument);
+		case 'TSTypeAssertion':
+			return ends_with_type_arguments(node.expression);
+		default:
+			return false;
+	}
 }
 
 /**
