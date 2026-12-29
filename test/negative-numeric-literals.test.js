@@ -77,3 +77,27 @@ test.each([
 	expect(print(negation, ts()).code).toBe(`- ${printed}`);
 	expect(print(power, ts()).code).toBe(`(${printed}) ** 3`);
 });
+
+test('negative zero is not a valid key', () => {
+	const { ast } = acornParse(
+		'x = { 0: a, [0]: b }; class C { 0 = a; 0() {} [0] = b } type T = { 0: A; 0(): B };'
+	);
+
+	const generated = walk(/** @type {TSESTree.Node} */ (ast), null, {
+		Literal: () => /** @type {any} */ ({ type: 'Literal', value: -0 })
+	});
+
+	expect(print(generated, ts()).code).toMatchInlineSnapshot(`
+		"x = { 0: a, [-0]: b };
+
+		class C {
+			0 = a;
+
+			0() {}
+
+			[-0] = b;
+		}
+
+		type T = { 0: A; 0(): B };"
+	`);
+});
