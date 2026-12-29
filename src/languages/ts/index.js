@@ -2781,9 +2781,15 @@ function type_needs_wrap(node, precedence) {
  * @param {TSESTree.Node | undefined} node
  */
 function extends_type_needs_wrap(node) {
+	if (has_conditional_type_in_signature(node)) return true;
+
 	let is_return_type = false;
 
-	while (node?.type === 'TSFunctionType' || node?.type === 'TSConstructorType') {
+	while (
+		node?.type === 'TSFunctionType' ||
+		node?.type === 'TSConstructorType' ||
+		node?.type === 'TSTypePredicate'
+	) {
 		// @ts-expect-error `acorn-typescript` and `@typescript-eslint/types` have slightly different type definitions
 		node = (node.typeAnnotation ?? node.returnType)?.typeAnnotation;
 		is_return_type = true;
@@ -2792,6 +2798,31 @@ function extends_type_needs_wrap(node) {
 	return (
 		node?.type === 'TSConditionalType' ||
 		(is_return_type && node?.type === 'TSInferType' && !!node.typeParameter.constraint)
+	);
+}
+
+/**
+ * After `extends`, conditional types aren't allowed in the (type) parameters of a function type
+ * @param {TSESTree.Node | undefined} node
+ * @returns {boolean}
+ */
+function has_conditional_type_in_signature(node) {
+	if (node?.type !== 'TSFunctionType' && node?.type !== 'TSConstructorType') return false;
+
+	/** @type {any[]} */
+	const types = [];
+
+	for (const { constraint, default: fallback } of node.typeParameters?.params ?? []) {
+		types.push(constraint, fallback);
+	}
+
+	// @ts-expect-error `acorn-typescript` and `@typescript-eslint/types` have slightly different type definitions
+	for (const param of node.parameters ?? node.params) {
+		types.push(param.typeAnnotation?.typeAnnotation);
+	}
+
+	return types.some(
+		(type) => type?.type === 'TSConditionalType' || has_conditional_type_in_signature(type)
 	);
 }
 

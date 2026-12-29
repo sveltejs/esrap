@@ -45,7 +45,17 @@ test.each([
 	'A extends infer B extends (C extends D ? E : F) ? G : H',
 	'A extends infer B extends (() => C extends D ? E : F) ? G : H',
 	'A extends [infer B extends (C extends D ? E : F)] ? G : H',
-	'<T extends A extends B ? C : D>() => T'
+	'<T extends A extends B ? C : D>() => T',
+	'A extends ((x: B) => x is infer C extends D) ? E : F',
+	'A extends ((x: B) => asserts x is infer C extends D) ? E : F',
+	'A extends ((x: B) => x is () => infer C extends D) ? E : F',
+	'A extends ((x: B extends C ? D : E) => F) ? G : H',
+	'A extends ((...x: B extends C ? D : E) => F) ? G : H',
+	'A extends (new (x: B extends C ? D : E) => F) ? G : H',
+	'A extends ((x: (y: B extends C ? D : E) => F) => G) ? H : I',
+	'A extends (<T extends B extends C ? D : E>() => T) ? F : G',
+	'A extends (<T = B extends C ? D : E>() => T) ? F : G',
+	'A extends infer B extends ((x: C extends D ? E : F) => G) ? H : I'
 ])('preserves necessary parentheses: %s', (type) => {
 	const source = `type T = ${type};`;
 	expect(print(parse(source), ts()).code).toBe(source);
@@ -60,6 +70,14 @@ test.each([
 	['() => (A | B)', '() => A | B'],
 	['A extends (infer B extends C) ? D : E', 'A extends infer B extends C ? D : E'],
 	['A extends (() => B) ? C : D', 'A extends () => B ? C : D'],
+	[
+		'A extends ((x: () => B extends C ? D : E) => F) ? G : H',
+		'A extends (x: () => B extends C ? D : E) => F ? G : H'
+	],
+	[
+		'A extends ((x: [B extends C ? D : E]) => x is F) ? G : H',
+		'A extends (x: [B extends C ? D : E]) => x is F ? G : H'
+	],
 	['A extends B ? C : (D extends E ? F : G)', 'A extends B ? C : D extends E ? F : G']
 ])('omits unnecessary parentheses: %s', (input, expected) => {
 	expect(print(parse(`type T = ${input};`), ts()).code).toBe(`type T = ${expected};`);
