@@ -2612,6 +2612,7 @@ export default (options = {}) => {
 			const wrap =
 				node.expression.type === 'ChainExpression' ||
 				node.expression.type === 'TSTypeAssertion' ||
+				node.expression.type === 'TSInstantiationExpression' ||
 				EXPRESSIONS_PRECEDENCE[node.expression.type] <
 					EXPRESSIONS_PRECEDENCE.TSInstantiationExpression;
 			maybe_wrap(context, node.expression, wrap);

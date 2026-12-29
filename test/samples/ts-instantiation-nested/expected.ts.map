@@ -1,0 +1,11 @@
+{
+  "version": 3,
+  "names": [],
+  "sources": [
+    "input.js"
+  ],
+  "sourcesContent": [
+    "const a = (f<A>)<B>;\nconst b = (f<A>)<B>();\nconst c = f<A>;\n"
+  ],
+  "mappings": "AAAA,KAAK,CAAC,CAAC,GAAG,AAAC,CAAA,CAAC,CAAC,CAAC,CAAC,CAAA,AAAC,CAAC,CAAC,CAAC,CAAC;AACpB,KAAK,CAAC,CAAC,GAAG,AAAC,CAAA,CAAC,CAAC,CAAC,CAAC,CAAA,AAAC,CAAC,CAAC,CAAC,EAAE,CAAC;AACtB,KAAK,CAAC,CAAC,GAAG,CAAC,CAAC,CAAC,CAAC,CAAC,AACf"
+}
