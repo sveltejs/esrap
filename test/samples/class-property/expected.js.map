@@ -7,5 +7,5 @@
   "sourcesContent": [
     "class Foo {\n\thi; // a\n\tstatic foo = 1; // b\n\t[KEY] = 2; // c\n}\n"
   ],
-  "mappings": "AAAA,MAAM,GAAG,CAAC,CAAC;CACV,EAAE;CAAC,AACH,OAAO,GAAG,GAAG,CAAC;CAAC,AACf,CAAC,GAAG,IAAI,CAAC;AAAC,AACX,CAAC,AACD"
+  "mappings": "AAAA,MAAM,GAAG,CAAC,CAAC;CACV,EAAE,CAAC;CACH,OAAO,GAAG,GAAG,CAAC,CAAC;CACf,CAAC,GAAG,IAAI,CAAC,CAAC;AACX,CAAC,AACD"
 }
