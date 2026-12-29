@@ -1,0 +1,12 @@
+(a === b) as T;
+(a != b) as T;
+(a & b) as T;
+(a ^ b) as T;
+(a | b) as T;
+(a === b) satisfies T;
+(a | b) satisfies T;
+a < b as T;
+a << b as T;
+a + b as T;
+a * b satisfies T;
+a === (b as T);
