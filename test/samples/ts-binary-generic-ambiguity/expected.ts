@@ -27,6 +27,11 @@ const generic_multiply = identity<number> * limit;
 const nested_less = (count + identity<number>) < limit;
 const nested_add = (count * identity<number>) + limit;
 const unary_greater = (typeof identity<number>) > 'a';
+const optional: { identity: typeof identity } | undefined = { identity };
+const optional_less = (optional?.identity<number>) < limit;
+const optional_add = (optional?.identity<number>) + limit;
+const optional_unary_greater = (typeof optional?.identity<number>) > 'a';
+const optional_property_less = optional?.identity < limit;
 
 const results = [
 	cast_less,
@@ -48,5 +53,9 @@ const results = [
 	generic_multiply,
 	nested_less,
 	nested_add,
-	unary_greater
+	unary_greater,
+	optional_less,
+	optional_add,
+	optional_unary_greater,
+	optional_property_less
 ];

@@ -2792,6 +2792,7 @@ function ends_with_type_arguments(node) {
 		case 'UnaryExpression':
 		case 'AwaitExpression':
 			return ends_with_type_arguments(node.argument);
+		case 'ChainExpression':
 		case 'TSTypeAssertion':
 			return ends_with_type_arguments(node.expression);
 		default:
