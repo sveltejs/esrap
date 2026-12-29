@@ -163,6 +163,8 @@ Because it's ginormous.
 
 This repo uses [pnpm](https://pnpm.io). Once it's installed, do `pnpm install` to install dependencies, and `pnpm test` to run the tests.
 
+`pnpm bench` measures how long it takes to print various inputs, and how large the bundled library is. To measure a change, pass the git ref to compare against (`pnpm bench main`) — this also checks that the output is the same for both. Results are easily skewed by background load, so close anything CPU-intensive first.
+
 ## License
 
 [MIT](LICENSE)

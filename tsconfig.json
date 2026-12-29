@@ -10,6 +10,6 @@
 		"lib": ["esnext", "dom"],
 		"skipLibCheck": true
 	},
-	"include": ["./src", "./test/**/*.js"],
+	"include": ["./src", "./test/**/*.js", "./benchmark/*.js"],
 	"exclude": ["./test/samples"]
 }
