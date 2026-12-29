@@ -1,0 +1,11 @@
+{
+  "version": 3,
+  "names": [],
+  "sources": [
+    "input.js"
+  ],
+  "sourcesContent": [
+    "new (import('a'))();\nnew (import('a').b)();\nnew (a())();\nnew (a().b)();\nnew (a()`b`)();\nnew (a()!)();\nnew (a()!.b)();\nnew a.b();\nnew a`b`();\nnew a!();\n"
+  ],
+  "mappings": "AAAA,GAAG,CAAE,CAAA,MAAM,CAAC,GAAG,CAAC,CAAA,EAAG,CAAC;AACpB,GAAG,CAAE,CAAA,MAAM,CAAC,GAAG,CAAC,CAAC,CAAC,CAAA,EAAG,CAAC;AACtB,GAAG,CAAE,CAAA,CAAC,EAAE,CAAA,EAAG,CAAC;AACZ,GAAG,CAAE,CAAA,CAAC,EAAE,CAAC,CAAC,CAAA,EAAG,CAAC;AACd,GAAG,CAAE,CAAA,CAAC,EAAE,GAAG,CAAA,EAAG,CAAC;AACf,GAAG,CAAE,CAAA,CAAC,EAAE,CAAC,CAAA,EAAG,CAAC;AACb,GAAG,CAAE,CAAA,CAAC,EAAE,CAAC,CAAC,CAAC,CAAA,EAAG,CAAC;AACf,GAAG,CAAC,CAAC,CAAC,CAAC,EAAE,CAAC;AACV,GAAG,CAAC,CAAC,GAAG,EAAE,CAAC;AACX,GAAG,CAAC,CAAC,CAAC,EAAE,CAAC,AACT"
+}
