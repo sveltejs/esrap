@@ -2,7 +2,7 @@
 /** @import { BaseNode, Visitors } from '../../types.js' */
 /** @import { TSOptions, BaseComment } from '../types.js' */
 import { Context } from 'esrap';
-import { indent, indent_newline, margin_newline, measure, newline } from '../../context.js';
+import { margin_newline, newline, noop, register } from '../../context.js';
 
 // Keep the public type parser-independent while checking all expression kinds.
 /**
@@ -48,6 +48,17 @@ export const EXPRESSIONS_PRECEDENCE = {
 	YieldExpression: 2,
 	RestElement: 1
 };
+
+/**
+ * Looks up `EXPRESSIONS_PRECEDENCE`, which is relatively slow, except for the most common types
+ * @param {string} type
+ */
+function precedence_of(type) {
+	if (type === 'Identifier' || type === 'ThisExpression') return 20;
+	if (type === 'MemberExpression' || type === 'CallExpression') return 19;
+	if (type === 'Literal') return 18;
+	return EXPRESSIONS_PRECEDENCE[type];
+}
 
 const OPERATOR_PRECEDENCE = {
 	'||': 2,
@@ -287,6 +298,10 @@ export default (options = {}) => {
 
 	let comment_index = 0;
 
+	/** The line of the comment at `next_index`, to avoid comparing every node to the same comment */
+	let next_line = 0;
+	let next_index = -1;
+
 	/** @type {TSESTree.Node | null} */
 	let parent = null;
 
@@ -352,7 +367,14 @@ export default (options = {}) => {
 	/** @param {TSESTree.Node} node */
 	function has_leading_comment(node) {
 		const comment = comments[comment_index];
-		return !!(comment?.loc && node.loc && before(comment.loc.start, node.loc.start));
+
+		if (next_index !== comment_index) {
+			next_index = comment_index;
+			next_line = comment?.loc?.start.line ?? Infinity;
+		}
+
+		const start = node.loc?.start;
+		return !!start && start.line >= next_line && before(comment.loc.start, start);
 	}
 
 	/** @param {TSESTree.Node} node */
@@ -488,24 +510,20 @@ export default (options = {}) => {
 	 * @param {boolean} pad
 	 */
 	function sequence(context, nodes, until, pad, separator = ',', trailing_newline = true) {
-		const commands = context._commands;
-		const open = context._slot();
+		const scopes = [];
 
 		let multiline = false;
-		let prev_multiline = false;
 
-		// The whitespace between nodes can only be determined once they've all been visited.
-		// Until then, each slot refers to the previous one — the lowest bit is whether the
-		// slot includes a margin, the rest is the index of the previous slot
-		let slot = 0;
+		// only the length of the nodes matters, and only up to the maximum
+		let length = nodes.length - 1;
+
+		context.indent();
 
 		for (let i = 0; i < nodes.length; i += 1) {
 			const child = nodes[i];
 			const is_last = i === nodes.length - 1;
 
-			if (child && i > 0) slot = context._slot(slot << 1);
-
-			const state = context._enter();
+			const scope = context._enter();
 			if (child) context.visit(child);
 
 			const child_multiline = context.multiline;
@@ -518,34 +536,35 @@ export default (options = {}) => {
 			flush_trailing_comments(context, child?.loc?.end || null, next);
 
 			multiline ||= context.multiline;
-			context._exit(state);
+			context._exit(scope);
 
-			if (
-				prev_multiline &&
-				child_multiline &&
-				!(has_object_or_array_value(nodes[i - 1]) && has_object_or_array_value(child))
-			) {
-				/** @type {number} */ (commands[slot]) |= 1;
-			}
-
-			prev_multiline = child_multiline;
+			if (!multiline) length += context._size(scope, 60);
+			scope.multiline = child_multiline;
+			scopes.push(scope);
 		}
 
-		// only the length of the nodes matters, and only up to the maximum
-		const length = multiline ? 0 : measure(commands, open, 60) + nodes.length - 1;
 		multiline ||= length > 60;
 
-		if (multiline) {
-			commands[open] = indent_newline;
-			context.multiline = true;
-		} else if (pad && length > 0) {
-			commands[open] = ' ';
-		}
+		if (multiline) context.multiline = true;
+		else context._dedent(scopes);
 
-		while (slot > 0) {
-			const value = /** @type {number} */ (commands[slot]);
-			commands[slot] = multiline ? (value & 1 ? margin_newline : newline) : ' ';
-			slot = value >> 1;
+		for (let i = 0; i < nodes.length; i += 1) {
+			/** @type {string | number} */
+			let before = noop;
+
+			if (multiline) {
+				const has_margin =
+					i > 0 &&
+					scopes[i - 1].multiline &&
+					scopes[i].multiline &&
+					!(has_object_or_array_value(nodes[i - 1]) && has_object_or_array_value(nodes[i]));
+
+				if (i === 0 || nodes[i]) before = has_margin ? margin_newline : newline;
+			} else if (i > 0 ? nodes[i] : pad && length > 0) {
+				before = ' ';
+			}
+
+			context._put(scopes[i], before);
 		}
 
 		flush_comments_until(context, nodes[nodes.length - 1]?.loc?.end ?? null, until, false);
@@ -575,15 +594,17 @@ export default (options = {}) => {
 			const child = node.body[i];
 			if (child.type === 'EmptyStatement') continue;
 
-			const slot = prev_type === null ? -1 : context._slot();
-			const state = context._enter();
+			const scope = context._enter();
 			context.visit(child);
-			const { multiline } = context;
-			context._exit(state);
+			context._exit(scope);
 
-			if (slot !== -1) {
-				context._commands[slot] =
-					multiline || prev_multiline || child.type !== prev_type ? margin_newline : newline;
+			const { multiline } = scope;
+
+			if (prev_type === null) {
+				context._put(scope);
+			} else {
+				const has_margin = multiline || prev_multiline || child.type !== prev_type;
+				context._put(scope, has_margin ? margin_newline : newline);
 				context.multiline = true;
 			}
 
@@ -652,22 +673,16 @@ export default (options = {}) => {
 		'BlockStatement|ClassBody': (node, context) => {
 			token(context, '{', node);
 
-			const slot = context._slot();
-			const state = context._enter();
+			context.indent();
+			const scope = context._enter();
 			body(context, node);
 			const empty = context.empty();
 
-			// nothing is printed, so this can't make the parent multiline
-			if (empty) context.multiline = false;
-			context._exit(state);
+			context._exit(scope, empty);
 
-			if (empty) {
-				context._commands.length = slot;
-			} else {
-				context._commands[slot] = indent_newline;
-				context.dedent();
-				context.newline();
-			}
+			if (!empty) context._put(scope, newline);
+			context.dedent();
+			if (!empty) context.newline();
 
 			if (node.loc) {
 				const { line, column } = node.loc.end;
@@ -694,7 +709,7 @@ export default (options = {}) => {
 
 			const wrap =
 				node.callee.type === 'ChainExpression' ||
-				EXPRESSIONS_PRECEDENCE[node.callee.type] < EXPRESSIONS_PRECEDENCE.CallExpression ||
+				precedence_of(node.callee.type) < EXPRESSIONS_PRECEDENCE.CallExpression ||
 				(node.type === 'NewExpression' && has_call_expression(node.callee));
 			maybe_wrap(context, node.callee, wrap);
 
@@ -706,37 +721,30 @@ export default (options = {}) => {
 
 			context.write('(');
 
-			const commands = context._commands;
 			const args = node.arguments;
 			const last = args.length - 1;
-			const open = context._slot();
+			const scopes = [];
 
 			// if the final argument is multiline, it doesn't need to force all the
 			// other arguments to also be multiline
 			let multiline = false;
 
-			// The whitespace between arguments can only be determined once all but the final
-			// one have been visited. Until then, each slot is the index of the previous one
-			let slot = 0;
+			context.indent();
 
-			if (last > 0) {
-				const state = context._enter();
+			for (let i = 0; i < last; i += 1) {
+				const arg = args[i];
+				const scope = context._enter();
 
-				for (let i = 0; i < last; i += 1) {
-					const arg = args[i];
-					context.visit(arg);
-					context.write(',');
+				context.visit(arg);
+				context.write(',');
 
-					flush_trailing_comments(context, arg.loc?.end ?? null, args[i + 1]?.loc?.start ?? null);
+				flush_trailing_comments(context, arg.loc?.end ?? null, args[i + 1]?.loc?.start ?? null);
 
-					slot = context._slot(slot);
+				context._exit(scope);
 
-					// a trailing comment that ends with a newline makes the arguments multiline
-					context._exit(context._enter());
-				}
-
-				({ multiline } = context);
-				context._exit(state);
+				// a trailing comment that ends with a newline makes the arguments multiline
+				multiline ||= scope.multiline || scope.has_newline;
+				scopes.push(scope);
 			}
 
 			if (last >= 0) {
@@ -749,20 +757,22 @@ export default (options = {}) => {
 					multiline = true;
 				}
 
-				const state = context._enter();
+				if (!multiline) context._dedent(scopes);
+
+				const scope = context._enter();
 				context.visit(arg);
 				flush_trailing_comments(context, arg.loc?.end ?? null, node.loc?.end ?? null);
-				context._exit(state);
+				context._exit(scope);
+				scopes.push(scope);
+			} else {
+				context.dedent();
 			}
 
-			while (slot > 0) {
-				const previous = /** @type {number} */ (commands[slot]);
-				commands[slot] = multiline ? newline : ' ';
-				slot = previous;
+			for (let i = 0; i <= last; i += 1) {
+				context._put(scopes[i], multiline ? newline : i > 0 ? ' ' : noop);
 			}
 
 			if (multiline) {
-				commands[open] = indent_newline;
 				context.dedent();
 				context.newline();
 			}
@@ -798,7 +808,7 @@ export default (options = {}) => {
 				// the `extends` clause is a LeftHandSideExpression; anything lower (a
 				// logical/binary/conditional/etc.) must be parenthesized
 				const wrap_super =
-					EXPRESSIONS_PRECEDENCE[node.superClass.type] < EXPRESSIONS_PRECEDENCE.NewExpression;
+					precedence_of(node.superClass.type) < EXPRESSIONS_PRECEDENCE.NewExpression;
 				maybe_wrap(context, node.superClass, wrap_super);
 
 				// @ts-expect-error `acorn-typescript` and `@typescript-eslint/types` have slightly different type definitions
@@ -1088,12 +1098,32 @@ export default (options = {}) => {
 
 	/** @type {Visitors<TSESTree.Node>} */
 	const visitors = {
-		_(node, context, visit) {
+		// a `Printer` also passes the type, since reading it is relatively slow
+		_(node, context, visit, /** @type {string} */ type = node.type) {
 			if (options.getLeadingComments) {
 				write_additional_comments(context, options.getLeadingComments(node), 'leading');
 			}
 
-			const { type, loc } = node;
+			// `comments` can be populated between creating the visitors and printing
+			if (parent === null) next_index = -1;
+
+			const { loc } = node;
+			// These make up most of the nodes, so it's worth printing them with as few calls as possible.
+			// This only applies to a `Printer`, as otherwise their visitors could have been replaced
+			if (
+				loc &&
+				/** @type {any} */ (context)._leaf &&
+				!options.getLeadingComments &&
+				!options.getTrailingComments
+			) {
+				const content = leaf_content(/** @type {any} */ (node), type);
+
+				if (content && (comment_index >= comments.length || !has_leading_comment(node))) {
+					/** @type {any} */ (context)._leaf(content, loc);
+					return;
+				}
+			}
+
 			let jsdoc_type_casts = 0;
 
 			if (loc) {
@@ -1123,7 +1153,8 @@ export default (options = {}) => {
 			parent = node;
 
 			try {
-				visit(node);
+				// @ts-expect-error a `Printer` passes the visitor itself, which needs the context
+				visit(node, context);
 			} finally {
 				parent = previous;
 			}
@@ -1194,7 +1225,7 @@ export default (options = {}) => {
 			token(context, 'await', node);
 
 			if (node.argument) {
-				const precedence = EXPRESSIONS_PRECEDENCE[node.argument.type];
+				const precedence = precedence_of(node.argument.type);
 
 				if (precedence && precedence < EXPRESSIONS_PRECEDENCE.AwaitExpression) {
 					context.write(' ');
@@ -1234,42 +1265,35 @@ export default (options = {}) => {
 		ClassExpression: shared['ClassDeclaration|ClassExpression'],
 
 		ConditionalExpression(node, context) {
-			const wrap =
-				EXPRESSIONS_PRECEDENCE[node.test.type] <= EXPRESSIONS_PRECEDENCE.ConditionalExpression;
+			const wrap = precedence_of(node.test.type) <= EXPRESSIONS_PRECEDENCE.ConditionalExpression;
 			maybe_wrap(context, node.test, wrap);
-
-			const commands = context._commands;
 
 			// TODO flush comments here, rather than in visitors
 
-			const before_consequent = context._slot();
-			commands.push('? ');
-			let state = context._enter();
+			context.indent();
+
+			const consequent = context._enter();
 			context.visit(node.consequent);
-			let { multiline } = context;
-			context._exit(state);
+			context._exit(consequent);
 
-			const before_alternate = context._slot();
-			commands.push(': ');
-			state = context._enter();
+			const alternate = context._enter();
 			context.visit(node.alternate);
-			multiline ||= context.multiline;
-			context._exit(state);
+			context._exit(alternate);
 
-			// the four extra characters are `? ` and `: `
-			multiline ||= measure(commands, before_consequent, 54) > 54;
-
-			// these can only be mapped to tokens that aren't part of the branches
-			commands[before_consequent + 1] = context._token('? ');
-			commands[before_alternate + 1] = context._token(': ');
+			const multiline =
+				consequent.multiline ||
+				alternate.multiline ||
+				context._size(consequent, 50) + context._size(alternate, 50) > 50;
 
 			if (multiline) {
-				commands[before_consequent] = indent_newline;
-				commands[before_alternate] = newline;
+				context._put(consequent, newline, '? ');
+				context._put(alternate, newline, ': ');
 				context.multiline = true;
 				context.dedent();
 			} else {
-				commands[before_consequent] = commands[before_alternate] = ' ';
+				context._dedent([consequent, alternate]);
+				context._put(consequent, ' ? ');
+				context._put(alternate, ' : ');
 			}
 		},
 
@@ -1644,7 +1668,7 @@ export default (options = {}) => {
 		MemberExpression(node, context) {
 			const wrap =
 				node.object.type === 'ChainExpression' ||
-				EXPRESSIONS_PRECEDENCE[node.object.type] < EXPRESSIONS_PRECEDENCE.MemberExpression;
+				precedence_of(node.object.type) < EXPRESSIONS_PRECEDENCE.MemberExpression;
 			maybe_wrap(context, node.object, wrap);
 
 			if (node.computed) {
@@ -1893,7 +1917,7 @@ export default (options = {}) => {
 			// conditional, arrow, `as`, unary…) or an optional chain must be wrapped
 			const wrap =
 				/** @type {string} */ (node.tag.type) === 'ChainExpression' ||
-				EXPRESSIONS_PRECEDENCE[node.tag.type] < EXPRESSIONS_PRECEDENCE.CallExpression;
+				precedence_of(node.tag.type) < EXPRESSIONS_PRECEDENCE.CallExpression;
 			maybe_wrap(context, node.tag, wrap);
 			if (node.typeArguments) context.visit(node.typeArguments);
 			context.visit(node.quasi);
@@ -1978,15 +2002,14 @@ export default (options = {}) => {
 				context.write(' ');
 			}
 
-			const wrap =
-				EXPRESSIONS_PRECEDENCE[node.argument.type] < EXPRESSIONS_PRECEDENCE.UnaryExpression;
+			const wrap = precedence_of(node.argument.type) < EXPRESSIONS_PRECEDENCE.UnaryExpression;
 			maybe_wrap(context, node.argument, wrap);
 		},
 
 		UpdateExpression(node, context) {
 			const wrap =
 				node.argument.type === 'TSTypeAssertion' ||
-				EXPRESSIONS_PRECEDENCE[node.argument.type] < EXPRESSIONS_PRECEDENCE.UpdateExpression;
+				precedence_of(node.argument.type) < EXPRESSIONS_PRECEDENCE.UpdateExpression;
 			if (node.prefix) context.write(node.operator);
 			maybe_wrap(context, node.argument, wrap);
 			if (!node.prefix) context.write(node.operator);
@@ -2255,8 +2278,7 @@ export default (options = {}) => {
 			context.write('<');
 			context.visit(node.typeAnnotation);
 			context.write('>');
-			const wrap =
-				EXPRESSIONS_PRECEDENCE[node.expression.type] < EXPRESSIONS_PRECEDENCE.TSTypeAssertion;
+			const wrap = precedence_of(node.expression.type) < EXPRESSIONS_PRECEDENCE.TSTypeAssertion;
 			maybe_wrap(context, node.expression, wrap);
 		},
 
@@ -2552,8 +2574,7 @@ export default (options = {}) => {
 
 		TSAsExpression(node, context) {
 			if (node.expression) {
-				const wrap =
-					EXPRESSIONS_PRECEDENCE[node.expression.type] < EXPRESSIONS_PRECEDENCE.TSAsExpression;
+				const wrap = precedence_of(node.expression.type) < EXPRESSIONS_PRECEDENCE.TSAsExpression;
 				maybe_wrap(context, node.expression, wrap);
 			}
 			context.write(' as ');
@@ -2613,7 +2634,7 @@ export default (options = {}) => {
 			// operator expressions can't take a postfix `!` directly: `(0 as number)!`, `(await x)!`
 			const wrap =
 				node.expression.type === 'ChainExpression' ||
-				EXPRESSIONS_PRECEDENCE[node.expression.type] < EXPRESSIONS_PRECEDENCE.TSNonNullExpression;
+				precedence_of(node.expression.type) < EXPRESSIONS_PRECEDENCE.TSNonNullExpression;
 			maybe_wrap(context, node.expression, wrap);
 			context.write('!');
 		},
@@ -2640,8 +2661,7 @@ export default (options = {}) => {
 			const wrap =
 				node.expression.type === 'ChainExpression' ||
 				node.expression.type === 'TSTypeAssertion' ||
-				EXPRESSIONS_PRECEDENCE[node.expression.type] <
-					EXPRESSIONS_PRECEDENCE.TSInstantiationExpression;
+				precedence_of(node.expression.type) < EXPRESSIONS_PRECEDENCE.TSInstantiationExpression;
 			maybe_wrap(context, node.expression, wrap);
 			context.visit(node.typeArguments);
 		},
@@ -2664,8 +2684,7 @@ export default (options = {}) => {
 		TSSatisfiesExpression(node, context) {
 			if (node.expression) {
 				const wrap =
-					EXPRESSIONS_PRECEDENCE[node.expression.type] <
-					EXPRESSIONS_PRECEDENCE.TSSatisfiesExpression;
+					precedence_of(node.expression.type) < EXPRESSIONS_PRECEDENCE.TSSatisfiesExpression;
 				maybe_wrap(context, node.expression, wrap);
 			}
 			context.write(' satisfies ');
@@ -2690,7 +2709,7 @@ export default (options = {}) => {
 	};
 
 	// Accept compatible ASTs from other parsers at the public boundary.
-	return /** @type {Visitors<BaseNode>} */ (visitors);
+	return register(/** @type {Visitors<BaseNode>} */ (visitors));
 };
 
 /** @satisfies {Visitors} */
@@ -2717,7 +2736,7 @@ function arrow_concise_body_needs_wrap(body) {
 			);
 		case 'ConditionalExpression':
 			return (
-				EXPRESSIONS_PRECEDENCE[body.test.type] > EXPRESSIONS_PRECEDENCE.ConditionalExpression &&
+				precedence_of(body.test.type) > EXPRESSIONS_PRECEDENCE.ConditionalExpression &&
 				arrow_concise_body_needs_wrap(body.test)
 			);
 		case 'TSAsExpression':
@@ -2778,8 +2797,8 @@ function operand_needs_wrap(node, parent, is_right) {
 			node.type === 'TSTypeAssertion');
 	if (unary_base_of_pow) return true;
 
-	const precedence = EXPRESSIONS_PRECEDENCE[node.type];
-	const parent_precedence = EXPRESSIONS_PRECEDENCE[parent.type];
+	const precedence = precedence_of(node.type);
+	const parent_precedence = precedence_of(parent.type);
 	if (precedence !== parent_precedence) return precedence < parent_precedence;
 	const operator = /** @type {TSESTree.BinaryExpression} */ (node).operator;
 	if (operator === '**' && parent.operator === '**') {
@@ -2936,9 +2955,7 @@ function leads_with_curly_or_keyword(node) {
 				continue;
 
 			case 'ConditionalExpression':
-				if (
-					EXPRESSIONS_PRECEDENCE[node.test.type] <= EXPRESSIONS_PRECEDENCE.ConditionalExpression
-				) {
+				if (precedence_of(node.test.type) <= EXPRESSIONS_PRECEDENCE.ConditionalExpression) {
 					return false;
 				}
 				node = node.test;
@@ -2947,7 +2964,7 @@ function leads_with_curly_or_keyword(node) {
 			case 'MemberExpression':
 				if (
 					/** @type {string} */ (node.object.type) === 'ChainExpression' ||
-					EXPRESSIONS_PRECEDENCE[node.object.type] < EXPRESSIONS_PRECEDENCE.MemberExpression
+					precedence_of(node.object.type) < EXPRESSIONS_PRECEDENCE.MemberExpression
 				) {
 					return false;
 				}
@@ -2957,7 +2974,7 @@ function leads_with_curly_or_keyword(node) {
 			case 'CallExpression':
 				if (
 					/** @type {string} */ (node.callee.type) === 'ChainExpression' ||
-					EXPRESSIONS_PRECEDENCE[node.callee.type] < EXPRESSIONS_PRECEDENCE.CallExpression
+					precedence_of(node.callee.type) < EXPRESSIONS_PRECEDENCE.CallExpression
 				) {
 					return false;
 				}
@@ -2967,7 +2984,7 @@ function leads_with_curly_or_keyword(node) {
 			case 'TaggedTemplateExpression':
 				if (
 					/** @type {string} */ (node.tag.type) === 'ChainExpression' ||
-					EXPRESSIONS_PRECEDENCE[node.tag.type] < EXPRESSIONS_PRECEDENCE.CallExpression
+					precedence_of(node.tag.type) < EXPRESSIONS_PRECEDENCE.CallExpression
 				) {
 					return false;
 				}
@@ -3039,7 +3056,7 @@ function contains_in_operator(node) {
 		case 'ConditionalExpression':
 			// The middle operand allows `in`, even in an Expression[~In].
 			return (
-				(EXPRESSIONS_PRECEDENCE[node.test.type] > EXPRESSIONS_PRECEDENCE.ConditionalExpression &&
+				(precedence_of(node.test.type) > EXPRESSIONS_PRECEDENCE.ConditionalExpression &&
 					contains_in_operator(node.test)) ||
 				contains_in_operator(node.alternate)
 			);
@@ -3056,7 +3073,7 @@ function contains_in_operator(node) {
 		case 'TSAsExpression':
 		case 'TSSatisfiesExpression':
 			return (
-				EXPRESSIONS_PRECEDENCE[node.expression.type] >= EXPRESSIONS_PRECEDENCE[node.type] &&
+				precedence_of(node.expression.type) >= precedence_of(node.type) &&
 				contains_in_operator(node.expression)
 			);
 
@@ -3101,12 +3118,54 @@ function handle_var_declarator(node, context, no_in) {
 }
 
 /**
+ * The code for nodes that only consist of a single token
+ * @param {any} node
+ * @param {string} type
+ * @returns {string | undefined}
+ */
+function leaf_content(node, type) {
+	switch (type) {
+		case 'Identifier':
+			return node.typeAnnotation || node.optional || node.definite || node.decorators
+				? undefined
+				: node.name;
+		case 'Literal':
+			return node.raw;
+		case 'ThisExpression':
+			return 'this';
+		case 'TSStringKeyword':
+			return 'string';
+		case 'TSNumberKeyword':
+			return 'number';
+		case 'TSBooleanKeyword':
+			return 'boolean';
+	}
+}
+
+/**
  * Whether a node has a decorator whose `start` location precedes that of
  * the node itself, in which case we should not emit a mapping yet
  * @param {TSESTree.Node} node
  * @param {string} [type]
  */
 function has_preceding_decorator(node, type = node.type) {
+	switch (type) {
+		// not required, but most nodes are one of these, and looking for a property that
+		// doesn't exist on nodes of various types is slow
+		case 'BinaryExpression':
+		case 'BlockStatement':
+		case 'CallExpression':
+		case 'ExpressionStatement':
+		case 'Literal':
+		case 'MemberExpression':
+		case 'TSTypeAnnotation':
+		case 'TSTypeReference':
+			return false;
+
+		case 'Identifier':
+			if (!(/** @type {TSESTree.Identifier} */ (node).decorators)) return false;
+	}
+
 	if (type === 'ExportNamedDeclaration' || type === 'ExportDefaultDeclaration') {
 		// the declaration's decorators are printed before `export`, whichever
 		// side of it they were written on
@@ -3145,10 +3204,9 @@ function write_for_head_declaration(node, context, no_in = false) {
  * @param {boolean} [no_in]
  */
 function handle_var_declaration(node, context, no_in = false) {
-	const commands = context._commands;
 	const { declarations } = node;
-	const start = commands.length;
-	const state = context._enter();
+	const last = declarations.length - 1;
+	const scopes = [];
 
 	if (node.declare) {
 		token(context, 'declare', node);
@@ -3159,41 +3217,35 @@ function handle_var_declaration(node, context, no_in = false) {
 	}
 	context.write(' ');
 
-	const open = context._slot();
+	let multiline = false;
 
-	// Each slot is the index of the previous one, until we know whether to use newlines
-	let slot = 0;
+	// each separator is two characters
+	let length = (node.declare ? 9 : 1) + node.kind.length + last * 2;
 
-	for (let i = 0; i < declarations.length; i += 1) {
-		if (i > 0) {
-			commands.push(',');
-			slot = context._slot(slot);
-		}
+	// a lone declarator is never moved
+	if (last > 0) context.indent();
 
+	for (let i = 0; i <= last; i += 1) {
+		const scope = context._enter();
 		handle_var_declarator(declarations[i], context, no_in);
+		context._exit(scope);
+
+		multiline ||= scope.multiline || (i < last && scope.has_newline);
+		if (!multiline) length += context._size(scope, 50);
+		scopes.push(scope);
 	}
 
-	const { multiline } = context;
-	context._exit(state);
+	multiline ||= length > 50;
+	if (last > 0 && !multiline) context._dedent(scopes);
 
-	if (declarations.length > 1) {
-		// each separator is two characters, one of which was already written
-		const max = 50 - (declarations.length - 1);
-		const wrap = multiline || measure(commands, start, max) > max;
-		const comma = context._token(',');
+	for (let i = 0; i <= last; i += 1) {
+		if (i === 0) context._put(scopes[i]);
+		else context._put(scopes[i], ',', multiline ? newline : ' ');
+	}
 
-		while (slot > 0) {
-			const previous = /** @type {number} */ (commands[slot]);
-			commands[slot - 1] = comma;
-			commands[slot] = wrap ? newline : ' ';
-			slot = previous;
-		}
-
-		if (wrap) {
-			commands[open] = indent;
-			context.multiline = true;
-			context.dedent();
-		}
+	if (last > 0 && multiline) {
+		context.multiline = true;
+		context.dedent();
 	}
 }
 
