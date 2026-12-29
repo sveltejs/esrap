@@ -49,6 +49,17 @@ export const EXPRESSIONS_PRECEDENCE = {
 	RestElement: 1
 };
 
+/**
+ * Looks up `EXPRESSIONS_PRECEDENCE`, which is relatively slow, except for the most common types
+ * @param {string} type
+ */
+function precedence_of(type) {
+	if (type === 'Identifier' || type === 'ThisExpression') return 20;
+	if (type === 'MemberExpression' || type === 'CallExpression') return 19;
+	if (type === 'Literal') return 18;
+	return EXPRESSIONS_PRECEDENCE[type];
+}
+
 const OPERATOR_PRECEDENCE = {
 	'||': 2,
 	'&&': 3,
@@ -287,6 +298,10 @@ export default (options = {}) => {
 
 	let comment_index = 0;
 
+	/** The line of the comment at `next_index`, to avoid comparing every node to the same comment */
+	let next_line = 0;
+	let next_index = -1;
+
 	/** @type {TSESTree.Node | null} */
 	let parent = null;
 
@@ -352,7 +367,14 @@ export default (options = {}) => {
 	/** @param {TSESTree.Node} node */
 	function has_leading_comment(node) {
 		const comment = comments[comment_index];
-		return !!(comment?.loc && node.loc && before(comment.loc.start, node.loc.start));
+
+		if (next_index !== comment_index) {
+			next_index = comment_index;
+			next_line = comment?.loc?.start.line ?? Infinity;
+		}
+
+		const start = node.loc?.start;
+		return !!start && start.line >= next_line && before(comment.loc.start, start);
 	}
 
 	/** @param {TSESTree.Node} node */
@@ -687,7 +709,7 @@ export default (options = {}) => {
 
 			const wrap =
 				node.callee.type === 'ChainExpression' ||
-				EXPRESSIONS_PRECEDENCE[node.callee.type] < EXPRESSIONS_PRECEDENCE.CallExpression ||
+				precedence_of(node.callee.type) < EXPRESSIONS_PRECEDENCE.CallExpression ||
 				(node.type === 'NewExpression' && has_call_expression(node.callee));
 			maybe_wrap(context, node.callee, wrap);
 
@@ -786,7 +808,7 @@ export default (options = {}) => {
 				// the `extends` clause is a LeftHandSideExpression; anything lower (a
 				// logical/binary/conditional/etc.) must be parenthesized
 				const wrap_super =
-					EXPRESSIONS_PRECEDENCE[node.superClass.type] < EXPRESSIONS_PRECEDENCE.NewExpression;
+					precedence_of(node.superClass.type) < EXPRESSIONS_PRECEDENCE.NewExpression;
 				maybe_wrap(context, node.superClass, wrap_super);
 
 				// @ts-expect-error `acorn-typescript` and `@typescript-eslint/types` have slightly different type definitions
@@ -1076,12 +1098,16 @@ export default (options = {}) => {
 
 	/** @type {Visitors<TSESTree.Node>} */
 	const visitors = {
-		_(node, context, visit) {
+		// a `Printer` also passes the type, since reading it is relatively slow
+		_(node, context, visit, /** @type {string} */ type = node.type) {
 			if (options.getLeadingComments) {
 				write_additional_comments(context, options.getLeadingComments(node), 'leading');
 			}
 
-			const { type, loc } = node;
+			// `comments` can be populated between creating the visitors and printing
+			if (parent === null) next_index = -1;
+
+			const { loc } = node;
 			let jsdoc_type_casts = 0;
 
 			if (loc) {
@@ -1183,7 +1209,7 @@ export default (options = {}) => {
 			token(context, 'await', node);
 
 			if (node.argument) {
-				const precedence = EXPRESSIONS_PRECEDENCE[node.argument.type];
+				const precedence = precedence_of(node.argument.type);
 
 				if (precedence && precedence < EXPRESSIONS_PRECEDENCE.AwaitExpression) {
 					context.write(' ');
@@ -1223,8 +1249,7 @@ export default (options = {}) => {
 		ClassExpression: shared['ClassDeclaration|ClassExpression'],
 
 		ConditionalExpression(node, context) {
-			const wrap =
-				EXPRESSIONS_PRECEDENCE[node.test.type] <= EXPRESSIONS_PRECEDENCE.ConditionalExpression;
+			const wrap = precedence_of(node.test.type) <= EXPRESSIONS_PRECEDENCE.ConditionalExpression;
 			maybe_wrap(context, node.test, wrap);
 
 			// TODO flush comments here, rather than in visitors
@@ -1442,7 +1467,7 @@ export default (options = {}) => {
 				token(context, node.name, node);
 			} else {
 				// Preserve the original span for renamed identifiers and Unicode escapes.
-				context.write(node.name, node);
+				context._leaf(node.name, node);
 			}
 
 			// optional parameters (`a?: T`) carry `optional` on the identifier
@@ -1619,7 +1644,7 @@ export default (options = {}) => {
 							? quote(node.value, quote_char)
 							: String(node.value));
 
-			context.write(value, node);
+			context._leaf(value, node);
 		},
 
 		LogicalExpression: shared['BinaryExpression|LogicalExpression'],
@@ -1627,7 +1652,7 @@ export default (options = {}) => {
 		MemberExpression(node, context) {
 			const wrap =
 				node.object.type === 'ChainExpression' ||
-				EXPRESSIONS_PRECEDENCE[node.object.type] < EXPRESSIONS_PRECEDENCE.MemberExpression;
+				precedence_of(node.object.type) < EXPRESSIONS_PRECEDENCE.MemberExpression;
 			maybe_wrap(context, node.object, wrap);
 
 			if (node.computed) {
@@ -1876,7 +1901,7 @@ export default (options = {}) => {
 			// conditional, arrow, `as`, unary…) or an optional chain must be wrapped
 			const wrap =
 				/** @type {string} */ (node.tag.type) === 'ChainExpression' ||
-				EXPRESSIONS_PRECEDENCE[node.tag.type] < EXPRESSIONS_PRECEDENCE.CallExpression;
+				precedence_of(node.tag.type) < EXPRESSIONS_PRECEDENCE.CallExpression;
 			maybe_wrap(context, node.tag, wrap);
 			if (node.typeArguments) context.visit(node.typeArguments);
 			context.visit(node.quasi);
@@ -1961,15 +1986,14 @@ export default (options = {}) => {
 				context.write(' ');
 			}
 
-			const wrap =
-				EXPRESSIONS_PRECEDENCE[node.argument.type] < EXPRESSIONS_PRECEDENCE.UnaryExpression;
+			const wrap = precedence_of(node.argument.type) < EXPRESSIONS_PRECEDENCE.UnaryExpression;
 			maybe_wrap(context, node.argument, wrap);
 		},
 
 		UpdateExpression(node, context) {
 			const wrap =
 				node.argument.type === 'TSTypeAssertion' ||
-				EXPRESSIONS_PRECEDENCE[node.argument.type] < EXPRESSIONS_PRECEDENCE.UpdateExpression;
+				precedence_of(node.argument.type) < EXPRESSIONS_PRECEDENCE.UpdateExpression;
 			if (node.prefix) context.write(node.operator);
 			maybe_wrap(context, node.argument, wrap);
 			if (!node.prefix) context.write(node.operator);
@@ -2238,8 +2262,7 @@ export default (options = {}) => {
 			context.write('<');
 			context.visit(node.typeAnnotation);
 			context.write('>');
-			const wrap =
-				EXPRESSIONS_PRECEDENCE[node.expression.type] < EXPRESSIONS_PRECEDENCE.TSTypeAssertion;
+			const wrap = precedence_of(node.expression.type) < EXPRESSIONS_PRECEDENCE.TSTypeAssertion;
 			maybe_wrap(context, node.expression, wrap);
 		},
 
@@ -2535,8 +2558,7 @@ export default (options = {}) => {
 
 		TSAsExpression(node, context) {
 			if (node.expression) {
-				const wrap =
-					EXPRESSIONS_PRECEDENCE[node.expression.type] < EXPRESSIONS_PRECEDENCE.TSAsExpression;
+				const wrap = precedence_of(node.expression.type) < EXPRESSIONS_PRECEDENCE.TSAsExpression;
 				maybe_wrap(context, node.expression, wrap);
 			}
 			context.write(' as ');
@@ -2596,7 +2618,7 @@ export default (options = {}) => {
 			// operator expressions can't take a postfix `!` directly: `(0 as number)!`, `(await x)!`
 			const wrap =
 				node.expression.type === 'ChainExpression' ||
-				EXPRESSIONS_PRECEDENCE[node.expression.type] < EXPRESSIONS_PRECEDENCE.TSNonNullExpression;
+				precedence_of(node.expression.type) < EXPRESSIONS_PRECEDENCE.TSNonNullExpression;
 			maybe_wrap(context, node.expression, wrap);
 			context.write('!');
 		},
@@ -2623,8 +2645,7 @@ export default (options = {}) => {
 			const wrap =
 				node.expression.type === 'ChainExpression' ||
 				node.expression.type === 'TSTypeAssertion' ||
-				EXPRESSIONS_PRECEDENCE[node.expression.type] <
-					EXPRESSIONS_PRECEDENCE.TSInstantiationExpression;
+				precedence_of(node.expression.type) < EXPRESSIONS_PRECEDENCE.TSInstantiationExpression;
 			maybe_wrap(context, node.expression, wrap);
 			context.visit(node.typeArguments);
 		},
@@ -2647,8 +2668,7 @@ export default (options = {}) => {
 		TSSatisfiesExpression(node, context) {
 			if (node.expression) {
 				const wrap =
-					EXPRESSIONS_PRECEDENCE[node.expression.type] <
-					EXPRESSIONS_PRECEDENCE.TSSatisfiesExpression;
+					precedence_of(node.expression.type) < EXPRESSIONS_PRECEDENCE.TSSatisfiesExpression;
 				maybe_wrap(context, node.expression, wrap);
 			}
 			context.write(' satisfies ');
@@ -2700,7 +2720,7 @@ function arrow_concise_body_needs_wrap(body) {
 			);
 		case 'ConditionalExpression':
 			return (
-				EXPRESSIONS_PRECEDENCE[body.test.type] > EXPRESSIONS_PRECEDENCE.ConditionalExpression &&
+				precedence_of(body.test.type) > EXPRESSIONS_PRECEDENCE.ConditionalExpression &&
 				arrow_concise_body_needs_wrap(body.test)
 			);
 		case 'TSAsExpression':
@@ -2761,8 +2781,8 @@ function operand_needs_wrap(node, parent, is_right) {
 			node.type === 'TSTypeAssertion');
 	if (unary_base_of_pow) return true;
 
-	const precedence = EXPRESSIONS_PRECEDENCE[node.type];
-	const parent_precedence = EXPRESSIONS_PRECEDENCE[parent.type];
+	const precedence = precedence_of(node.type);
+	const parent_precedence = precedence_of(parent.type);
 	if (precedence !== parent_precedence) return precedence < parent_precedence;
 	const operator = /** @type {TSESTree.BinaryExpression} */ (node).operator;
 	if (operator === '**' && parent.operator === '**') {
@@ -2919,9 +2939,7 @@ function leads_with_curly_or_keyword(node) {
 				continue;
 
 			case 'ConditionalExpression':
-				if (
-					EXPRESSIONS_PRECEDENCE[node.test.type] <= EXPRESSIONS_PRECEDENCE.ConditionalExpression
-				) {
+				if (precedence_of(node.test.type) <= EXPRESSIONS_PRECEDENCE.ConditionalExpression) {
 					return false;
 				}
 				node = node.test;
@@ -2930,7 +2948,7 @@ function leads_with_curly_or_keyword(node) {
 			case 'MemberExpression':
 				if (
 					/** @type {string} */ (node.object.type) === 'ChainExpression' ||
-					EXPRESSIONS_PRECEDENCE[node.object.type] < EXPRESSIONS_PRECEDENCE.MemberExpression
+					precedence_of(node.object.type) < EXPRESSIONS_PRECEDENCE.MemberExpression
 				) {
 					return false;
 				}
@@ -2940,7 +2958,7 @@ function leads_with_curly_or_keyword(node) {
 			case 'CallExpression':
 				if (
 					/** @type {string} */ (node.callee.type) === 'ChainExpression' ||
-					EXPRESSIONS_PRECEDENCE[node.callee.type] < EXPRESSIONS_PRECEDENCE.CallExpression
+					precedence_of(node.callee.type) < EXPRESSIONS_PRECEDENCE.CallExpression
 				) {
 					return false;
 				}
@@ -2950,7 +2968,7 @@ function leads_with_curly_or_keyword(node) {
 			case 'TaggedTemplateExpression':
 				if (
 					/** @type {string} */ (node.tag.type) === 'ChainExpression' ||
-					EXPRESSIONS_PRECEDENCE[node.tag.type] < EXPRESSIONS_PRECEDENCE.CallExpression
+					precedence_of(node.tag.type) < EXPRESSIONS_PRECEDENCE.CallExpression
 				) {
 					return false;
 				}
@@ -3022,7 +3040,7 @@ function contains_in_operator(node) {
 		case 'ConditionalExpression':
 			// The middle operand allows `in`, even in an Expression[~In].
 			return (
-				(EXPRESSIONS_PRECEDENCE[node.test.type] > EXPRESSIONS_PRECEDENCE.ConditionalExpression &&
+				(precedence_of(node.test.type) > EXPRESSIONS_PRECEDENCE.ConditionalExpression &&
 					contains_in_operator(node.test)) ||
 				contains_in_operator(node.alternate)
 			);
@@ -3039,7 +3057,7 @@ function contains_in_operator(node) {
 		case 'TSAsExpression':
 		case 'TSSatisfiesExpression':
 			return (
-				EXPRESSIONS_PRECEDENCE[node.expression.type] >= EXPRESSIONS_PRECEDENCE[node.type] &&
+				precedence_of(node.expression.type) >= precedence_of(node.type) &&
 				contains_in_operator(node.expression)
 			);
 
@@ -3102,6 +3120,9 @@ function has_preceding_decorator(node, type = node.type) {
 		case 'TSTypeAnnotation':
 		case 'TSTypeReference':
 			return false;
+
+		case 'Identifier':
+			if (!(/** @type {TSESTree.Identifier} */ (node).decorators)) return false;
 	}
 
 	if (type === 'ExportNamedDeclaration' || type === 'ExportDefaultDeclaration') {

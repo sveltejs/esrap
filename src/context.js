@@ -1,6 +1,7 @@
 /** @import { BaseNode, Command, Visitors } from './types.js' */
-/** @import { Mappings } from './mappings.js' */
+/** @import { Segment } from './mappings.js' */
 /** @import { Tokens } from './tokens.js' */
+import { MAX_SEGMENT_LENGTH, decode, encode, grow } from './mappings.js';
 
 export const margin = 0;
 export const newline = 1;
@@ -118,6 +119,16 @@ export class Context {
 		if (this.#has_newline) {
 			this.multiline = true;
 		}
+	}
+
+	/**
+	 * Write all of the node that is being visited, which can't have any children
+	 * @internal
+	 * @param {string} content
+	 * @param {BaseNode} node
+	 */
+	_leaf(content, node) {
+		this.write(content, node);
 	}
 
 	/**
@@ -337,19 +348,19 @@ export class Printer {
 
 	/**
 	 * Alternating positions and locations. The latter have the column in the lowest 10 bits
-	 * or, if that's not possible, are the negative index of a line and a column in `#large`
-	 * @type {number[]}
+	 * or, if that's not possible, are the negative index of a line and a column in `#large`.
+	 * There are a lot of these, and unlike arrays, typed arrays are cheap to grow and collect
 	 */
-	#locations = [];
+	#locations = new Int32Array(2048);
+
+	/** How much of `#locations` is in use */
+	#length = 0;
 
 	/** @type {number[]} */
 	#large = [0, 0];
 
-	/**
-	 * How much further every location starting with the one at the same index has to move
-	 * @type {number[]}
-	 */
-	#gaps = [];
+	/** How much further every location starting with the one at the same index has to move */
+	#gaps = new Int32Array(1025);
 
 	/**
 	 * @param {Visitors} visitors
@@ -385,7 +396,7 @@ export class Printer {
 
 	/** @param {number} flag */
 	#whitespace(flag) {
-		if (this.#pending === 0) this.#pending_first = this.#locations.length >> 1;
+		if (this.#pending === 0) this.#pending_first = this.#length >> 1;
 		this.#pending |= flag;
 	}
 
@@ -399,7 +410,7 @@ export class Printer {
 		} else if (pending & NEWLINE) {
 			const str = pending & MARGIN ? '\n' + this.#newline : this.#newline;
 			this.code += str;
-			this.#gap(this.#pending_first, str.length);
+			this.#gaps[this.#pending_first] += str.length;
 
 			if (!this.#has_newline && !this.multiline) {
 				(this.#breaks ??= []).push({ end: this.code.length, index: this.#pending_first });
@@ -408,18 +419,8 @@ export class Printer {
 		} else if (pending & SPACE) {
 			this.code += ' ';
 			this.#spaces += 1;
-			this.#gap(this.#pending_first, 1);
+			this.#gaps[this.#pending_first] += 1;
 		}
-	}
-
-	/**
-	 * @param {number} index
-	 * @param {number} length
-	 */
-	#gap(index, length) {
-		const gaps = this.#gaps;
-		while (gaps.length <= index) gaps.push(0);
-		gaps[index] += length;
 	}
 
 	/**
@@ -445,6 +446,7 @@ export class Printer {
 	location(line, column) {
 		const locations = this.#locations;
 		const position = this.#position;
+		const length = this.#length;
 		let location;
 
 		if (line > 0 && line < 1 << 20 && column >= 0 && column < 1 << 10) {
@@ -454,8 +456,9 @@ export class Printer {
 			if (
 				this.#pending === 0 &&
 				this.#started &&
-				locations[locations.length - 1] === location &&
-				locations[locations.length - 2] === position
+				length > 0 &&
+				locations[length - 1] === location &&
+				locations[length - 2] === position
 			) {
 				return;
 			}
@@ -464,7 +467,22 @@ export class Printer {
 			this.#large.push(line, column);
 		}
 
-		locations.push(position, location);
+		locations[length] = position;
+		locations[length + 1] = location;
+		this.#length += 2;
+
+		if (this.#length === locations.length) {
+			this.#locations = grow(locations, this.#length * 2);
+			this.#gaps = grow(this.#gaps, this.#length + 1);
+		}
+	}
+
+	/**
+	 * The root visitor already adds the location of the node
+	 * @param {string} content
+	 */
+	_leaf(content) {
+		this.write(content);
 	}
 
 	/** @param {BaseNode} node */
@@ -477,7 +495,7 @@ export class Printer {
 			this.#cache.set(type, visitor);
 		}
 
-		this.#root(node, this, visitor);
+		this.#root(node, this, visitor, type);
 	}
 
 	empty() {
@@ -490,7 +508,7 @@ export class Printer {
 			code: this.code,
 			multiline: this.multiline,
 			has_newline: this.#has_newline,
-			first: this.#locations.length >> 1,
+			first: this.#length >> 1,
 			pending_first: this.#pending_first,
 			pending: this.#pending,
 			leading: this.#leading,
@@ -623,7 +641,7 @@ export class Printer {
 		}
 
 		this.code += content;
-		this.#gap(index, content.length);
+		this.#gaps[index] += content.length;
 
 		if (this.#has_newline) this.multiline = true;
 	}
@@ -652,39 +670,75 @@ export class Printer {
 		}
 	}
 
-	/** @param {Mappings} mappings */
-	map(mappings) {
+	/** @param {boolean} encoded whether to return a VLQ string, or an array of segments per line */
+	map(encoded) {
 		const { code } = this;
 		const locations = this.#locations;
-		const gaps = this.#gaps;
+
+		/** @type {Segment[][]} */
+		const lines = [[]];
+
+		// everything is a local variable, as this is called for tens of thousands of locations
+		let bytes = new Uint8Array(1024);
+		let length = 0;
 
 		let gap = 0;
-		let start = 0;
-		let end = code.indexOf('\n');
+		let line_start = 0;
+		let line_end = code.indexOf('\n');
 
-		for (let i = 0; i < locations.length; i += 2) {
-			if (i >> 1 < gaps.length) gap += gaps[i >> 1];
+		// the previous segment, where -1 means that there's none on the current line
+		let prev_generated = -1;
+		let prev_line = 1;
+		let prev_column = 0;
 
-			const position = locations[i] + gap;
+		for (let i = 0; i <= this.#length; i += 2) {
+			const is_last = i === this.#length;
+			if (!is_last) gap += this.#gaps[i >> 1];
+
+			const position = is_last ? Infinity : locations[i] + gap;
+
+			while (line_end !== -1 && line_end < position) {
+				if (encoded) {
+					if (length === bytes.length) bytes = grow(bytes, length * 2);
+					bytes[length++] = 59; // ;
+				} else {
+					lines.push([]);
+				}
+
+				line_start = line_end + 1;
+				line_end = code.indexOf('\n', line_start);
+				prev_generated = -1;
+			}
+
+			if (is_last) break;
+
 			const location = locations[i + 1];
+			const line = location < 0 ? this.#large[-location] : location >> 10;
+			const column = location < 0 ? this.#large[1 - location] : location & 1023;
+			const generated = position - line_start;
 
-			while (end !== -1 && end < position) {
-				mappings.newline();
-				start = end + 1;
-				end = code.indexOf('\n', start);
-			}
+			if (generated === prev_generated && line === prev_line && column === prev_column) continue;
 
-			if (location < 0) {
-				mappings.add(position - start, this.#large[-location], this.#large[1 - location]);
+			if (encoded) {
+				if (length + MAX_SEGMENT_LENGTH > bytes.length) bytes = grow(bytes, length * 2);
+
+				if (prev_generated === -1) prev_generated = 0;
+				else bytes[length++] = 44; // ,
+
+				length = encode(bytes, length, generated - prev_generated);
+				length = encode(bytes, length, 0); // there's only one source
+				length = encode(bytes, length, line - prev_line);
+				length = encode(bytes, length, column - prev_column);
 			} else {
-				mappings.add(position - start, location >> 10, location & 1023);
+				lines[lines.length - 1].push([generated, 0, line - 1, column]);
 			}
+
+			prev_generated = generated;
+			prev_line = line;
+			prev_column = column;
 		}
 
-		while (end !== -1) {
-			mappings.newline();
-			end = code.indexOf('\n', end + 1);
-		}
+		return encoded ? decode(bytes.subarray(0, length)) : lines;
 	}
 }
 

@@ -1,6 +1,6 @@
+/** @import { Segment } from './mappings.js' */
 /** @import { BaseNode, Visitors, PrintOptions } from './types.js' */
 import { Context, Printer, is_built_in } from './context.js';
-import { Mappings } from './mappings.js';
 import { Tokens } from './tokens.js';
 
 /** @type {(str: string) => string} str */
@@ -21,7 +21,7 @@ class SourceMap {
 	names = [];
 
 	/**
-	 * @param {ReturnType<Mappings['finish']>} mappings
+	 * @param {string | Segment[][]} mappings
 	 * @param {PrintOptions} opts
 	 */
 	constructor(mappings, opts) {
@@ -75,9 +75,7 @@ export function print(node, visitors, opts = {}) {
 		// create sourcemap lazily in case we don't need it
 		get map() {
 			if (!map) {
-				const mappings = new Mappings(opts.sourceMapEncodeMappings !== false);
-				printer.map(mappings);
-				map = new SourceMap(mappings.finish(), opts);
+				map = new SourceMap(printer.map(opts.sourceMapEncodeMappings !== false), opts);
 			}
 
 			return map;
