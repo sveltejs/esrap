@@ -375,11 +375,7 @@ export default (options = {}) => {
 		child_context.visit(node);
 
 		if (LEADING_COMMENTS.has(child_context)) {
-			if (node.loc) context.location(node.loc.start.line, node.loc.start.column);
-			context.write('(');
-			context.append(child_context);
-			context.write(')');
-			if (node.loc) context.location(node.loc.end.line, node.loc.end.column);
+			context.wrap(node, child_context);
 		} else {
 			context.append(child_context);
 		}
@@ -2809,12 +2805,7 @@ function operand_needs_wrap(node, parent, is_right) {
  */
 function maybe_wrap(context, node, wrap) {
 	if (wrap) {
-		// parentheses the source doesn't have map to the expression they wrap
-		if (node.loc) context.location(node.loc.start.line, node.loc.start.column);
-		context.write('(');
-		context.visit(node);
-		context.write(')');
-		if (node.loc) context.location(node.loc.end.line, node.loc.end.column);
+		context.wrap(node);
 	} else {
 		context.visit(node);
 	}

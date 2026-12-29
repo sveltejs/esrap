@@ -84,6 +84,6 @@ test.each(['return', 'throw'])('maps the parentheses of `%s` to the source', (ke
 
 	const column = `\t${keyword} (`.length - 1;
 	const mappings = /** @type {any} */ (map.mappings)[1];
-	const mapping = mappings.findLast((/** @type {number[]} */ m) => m[0] === column);
+	const mapping = mappings.find((/** @type {number[]} */ m) => m[0] === column);
 	expect(mapping).toEqual([column, 0, 1, column]);
 });
