@@ -2760,7 +2760,11 @@ function arrow_concise_body_needs_wrap(body) {
  * @param {number} precedence
  */
 function type_needs_wrap(node, precedence) {
-	return TYPE_PRECEDENCE[node.type] < precedence;
+	return (
+		TYPE_PRECEDENCE[node.type] < precedence ||
+		// in `infer A extends B | C`, the constraint is `B | C`
+		(node.type === 'TSInferType' && !!node.typeParameter.constraint)
+	);
 }
 
 /**

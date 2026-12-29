@@ -38,7 +38,10 @@ test.each([
 	'A extends (() => B extends C ? D : E) ? F : G',
 	'A extends (() => infer B extends C) ? D : E',
 	'[(A | B)?]',
-	'A extends (infer B)[] ? B : C'
+	'A extends (infer B)[] ? B : C',
+	'A extends (infer B extends C) | D ? E : F',
+	'A extends (infer B extends C) & D ? E : F',
+	'A extends keyof (infer B extends C) | D ? E : F'
 ])('preserves necessary parentheses: %s', (type) => {
 	const source = `type T = ${type};`;
 	expect(print(parse(source), ts()).code).toBe(source);
