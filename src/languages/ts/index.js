@@ -309,6 +309,9 @@ export default (options = {}) => {
 
 	let comment_index = 0;
 
+	/** How many times `comment_index` was set to the start of a body */
+	let located_bodies = 0;
+
 	/** @type {TSESTree.Node | null} */
 	let parent = null;
 
@@ -351,6 +354,8 @@ export default (options = {}) => {
 			comment_index = comments.length;
 			return;
 		}
+
+		located_bodies += 1;
 
 		let previous = comments[comment_index - 1];
 		let comment = comments[comment_index];
@@ -588,6 +593,9 @@ export default (options = {}) => {
 	 * @param {TSESTree.Node & { body: TSESTree.Node[] }} node
 	 */
 	function body(context, node) {
+		const previous_comment_index = comment_index;
+		const previous_located_bodies = located_bodies;
+
 		reset_comment_index(node);
 
 		/** @type {string | null} */
@@ -611,16 +619,15 @@ export default (options = {}) => {
 
 			context.append(child_context);
 
-			if (child.loc && comment_index < comments.length) {
+			// a class field added by a transform can have a value from the source
+			const end = (child.loc ?? /** @type {any} */ (child).value?.loc)?.end;
+
+			if (end && comment_index < comments.length) {
 				// statements added by a transform have no location
 				let j = i + 1;
 				while (j < node.body.length && !node.body[j].loc) j += 1;
 
-				flush_trailing_comments(
-					context,
-					child.loc.end,
-					node.body[j]?.loc?.start ?? node.loc?.end ?? null
-				);
+				flush_trailing_comments(context, end, node.body[j]?.loc?.start ?? node.loc?.end ?? null);
 			}
 
 			prev_type = child.type;
@@ -635,6 +642,9 @@ export default (options = {}) => {
 				node.loc.end,
 				false
 			);
+		} else if (located_bodies === previous_located_bodies) {
+			// this was added by a transform, the comments belong to whatever comes next
+			comment_index = previous_comment_index;
 		}
 	}
 
