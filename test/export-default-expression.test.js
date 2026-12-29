@@ -35,6 +35,7 @@ for (const [name, language] of Object.entries({ ts, tsx })) {
 test.each([
 	'export default @decorate class Inner {}',
 	'export default @decorate class Inner {};',
+	'export default  @decorate class Inner {};',
 	'export default @decorate class Inner {}\n;',
 	'export default\n@decorate\nclass Inner {};',
 	'export default\n@decorate\nclass Inner {}\n;',
@@ -50,7 +51,10 @@ test.each([
 
 test.each([
 	'export default (@decorate class Inner {})',
-	'export default (@decorate class Inner {});'
+	'export default (@decorate class Inner {});',
+	'export default(@decorate class Inner {})',
+	'export default\n\t(@decorate class Inner {})',
+	'export default (\n@decorate class Inner {}\n);'
 ])('a decorated class expression does not create a binding: %s', (declaration) => {
 	const { ast } = acornParse(`const Inner = 42;\n${declaration}`);
 	const expected = 'const Inner = 42;\n\nexport default (@decorate\nclass Inner {});';
@@ -74,23 +78,24 @@ test.each([
 });
 
 test.each([
-	['export default  @decorate class Inner {};', false],
-	['export default\n@decorate\nclass Inner {}\n;', false],
-	['export default (@decorate class Inner {})', true],
-	['export default(@decorate class Inner {})', true],
-	['export default (\n@decorate class Inner {}\n);', true],
-	['export default (@decorate class Inner { constructor() {} });', true],
-	['export default ( /* comment */ @decorate class Inner {} );', true]
-])(
-	'tokens tell decorated class declarations and expressions apart: %s',
-	(source, is_expression) => {
-		/** @type {any[]} */
-		const tokens = [];
-		const { ast } = acornParse(source, { tokens });
-
-		const { code } = print(ast, ts(), { tokens });
-
-		if (is_expression) expect(code).toMatch(/^export default \(@decorate\nclass Inner {/);
-		else expect(code).toBe('@decorate\nexport default class Inner {};');
+	'import Inner from "a";',
+	'import { a as Inner } from "a";',
+	'export const { a: [{ ...Inner }] = [] } = b;',
+	'export function Inner() {}',
+	'class Inner {}',
+	'enum Inner {}'
+])('a decorated class expression does not conflict with other bindings: %s', (declaration) => {
+	for (const source of [
+		`${declaration}\nexport default (@decorate class Inner {});`,
+		`export default (@decorate class Inner {});\n${declaration}`
+	]) {
+		const { code } = print(acornParse(source).ast, ts());
+		expect(code).toContain('export default (@decorate\nclass Inner {});');
+		expect(() => acornParse(code)).not.toThrow();
 	}
-);
+});
+
+test('a decorated default class can share its name with an interface', () => {
+	const { ast } = acornParse('interface Inner {}\nexport default @decorate class Inner {}');
+	expect(print(ast, ts()).code).toContain('@decorate\nexport default class Inner {}');
+});

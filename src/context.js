@@ -148,15 +148,6 @@ export class Context {
 	new() {
 		return new Context(this.#visitors, [], this.#tokens);
 	}
-
-	/**
-	 * The token before `node` in the source, or `null` if no `tokens` were passed to `print`
-	 * @param {BaseNode} node
-	 * @returns {string | undefined | null}
-	 */
-	token_before(node) {
-		return this.#tokens && node.loc ? this.#tokens.before(node.loc.start) : null;
-	}
 }
 
 /**

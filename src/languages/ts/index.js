@@ -289,6 +289,9 @@ export default (options = {}) => {
 	/** @type {TSESTree.Node | null} */
 	let parent = null;
 
+	/** @type {TSESTree.Program | null} */
+	let program = null;
+
 	/**
 	 * Write additional comments for a node
 	 * @param {Context} context
@@ -1301,7 +1304,7 @@ export default (options = {}) => {
 		ExportDefaultDeclaration(node, context) {
 			const d = node.declaration;
 			const is_expression =
-				d.type in EXPRESSIONS_PRECEDENCE && !is_mislabelled_class_declaration(context, node);
+				d.type in EXPRESSIONS_PRECEDENCE && !is_mislabelled_class_declaration(d, program);
 
 			// Declaration decorators precede `export`; expression decorators stay inside the parens.
 			if (!is_expression && 'decorators' in d) {
@@ -1690,6 +1693,7 @@ export default (options = {}) => {
 		},
 
 		Program(node, context) {
+			program = node;
 			body(context, node);
 		},
 
@@ -2868,35 +2872,62 @@ function visit_without_decorators(context, node) {
 
 /**
  * Acorn produces a `ClassExpression` for the declaration in `export default @dec class A {}`.
- * Treating it as an expression would remove the `A` binding from the module. The AST of
- * `export default (@dec class A {})` is the same, so without tokens this is an educated guess.
- * @param {Context} context
- * @param {TSESTree.ExportDefaultDeclaration} node
+ * Treating it as an expression would remove the `A` binding from the module. Its AST can't be told
+ * apart from that of `export default (@dec class A {})`, unless there already is another `A`.
+ * @param {TSESTree.Node} node
+ * @param {TSESTree.Program | null} program
  */
-function is_mislabelled_class_declaration(context, node) {
-	const d = node.declaration;
+function is_mislabelled_class_declaration(node, program) {
+	if (node.type !== 'ClassExpression' || !(node.decorators?.length > 0)) return false;
 
-	if (
-		/** @type {string} */ (d.type) !== 'ClassExpression' ||
-		!('decorators' in d) ||
-		!(d.decorators?.length > 0) ||
-		!d.loc ||
-		!node.loc
-	) {
-		return false;
+	const name = node.id?.name;
+	return !name || !program?.body.some((statement) => declares(statement, name));
+}
+
+/**
+ * Whether a statement, declaration or pattern creates a binding that a class can't share
+ * @param {any} node
+ * @param {string} name
+ * @returns {boolean}
+ */
+function declares(node, name) {
+	switch (node?.type) {
+		case 'Identifier':
+			return node.name === name;
+
+		case 'ExportNamedDeclaration':
+			return declares(node.declaration, name);
+
+		case 'ImportDeclaration':
+			return node.specifiers.some((/** @type {any} */ child) => declares(child.local, name));
+
+		case 'VariableDeclaration':
+			return node.declarations.some((/** @type {any} */ child) => declares(child.id, name));
+
+		case 'FunctionDeclaration':
+		case 'ClassDeclaration':
+		case 'TSDeclareFunction':
+		case 'TSEnumDeclaration':
+		case 'TSImportEqualsDeclaration':
+			return declares(node.id, name);
+
+		case 'ObjectPattern':
+			return node.properties.some((/** @type {any} */ child) =>
+				declares(child.type === 'Property' ? child.value : child, name)
+			);
+
+		case 'ArrayPattern':
+			return node.elements.some((/** @type {any} */ child) => declares(child, name));
+
+		case 'AssignmentPattern':
+			return declares(node.left, name);
+
+		case 'RestElement':
+			return declares(node.argument, name);
+
+		default:
+			return false;
 	}
-
-	const previous = context.token_before(d);
-	if (previous !== null) return previous === 'default';
-
-	// If there is something after the class, it's either a `)` or a `;`. We assume the former only
-	// if there is exactly enough space for a `(`, since an unnecessary binding is almost always
-	// harmless while a missing one is not
-	return !(
-		before(d.loc.end, node.loc.end) &&
-		d.loc.start.line === node.loc.start.line &&
-		d.loc.start.column === node.loc.start.column + 'export default ('.length
-	);
 }
 
 /** @param {TSESTree.Node} node */

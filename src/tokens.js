@@ -165,15 +165,6 @@ export class Tokens {
 	}
 
 	/**
-	 * The token before `position`
-	 * @param {Position} position
-	 * @returns {string | undefined}
-	 */
-	before(position) {
-		return this.#entries[this.#search(position) - 1]?.value;
-	}
-
-	/**
 	 * Advance the cursor past `position`
 	 * @param {Position} position
 	 */
