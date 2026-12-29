@@ -122,16 +122,6 @@ export class Context {
 	}
 
 	/**
-	 * Write all of the node that is being visited, which can't have any children
-	 * @internal
-	 * @param {string} content
-	 * @param {BaseNode} node
-	 */
-	_leaf(content, node) {
-		this.write(content, node);
-	}
-
-	/**
 	 *
 	 * @param {number} line
 	 * @param {number} column
@@ -281,6 +271,14 @@ export class Context {
  */
 
 /**
+ * Memory for locations that can be used by the next `Printer`. Allocating it is relatively slow
+ * @type {[locations: Int32Array, gaps: Int32Array] | null}
+ */
+let spare = null;
+
+const MAX_SPARE_LENGTH = 1 << 20;
+
+/**
  * @typedef {{
  *   code: string,
  *   multiline: boolean,
@@ -352,8 +350,9 @@ export class Printer {
 	 * Alternating positions and locations. The latter have the column in the lowest 10 bits
 	 * or, if that's not possible, are the negative index of a line and a column in `#large`.
 	 * There are a lot of these, and unlike arrays, typed arrays are cheap to grow and collect
+	 * @type {Int32Array}
 	 */
-	#locations = new Int32Array(2048);
+	#locations;
 
 	/** How much of `#locations` is in use */
 	#length = 0;
@@ -361,8 +360,11 @@ export class Printer {
 	/** @type {number[]} */
 	#large = [0, 0];
 
-	/** How much further every location starting with the one at the same index has to move */
-	#gaps = new Int32Array(1025);
+	/**
+	 * How much further every location starting with the one at the same index has to move
+	 * @type {Int32Array}
+	 */
+	#gaps;
 
 	/**
 	 * @param {Visitors} visitors
@@ -372,6 +374,9 @@ export class Printer {
 		this.#visitors = visitors;
 		this.#root = /** @type {any} */ (visitors)._;
 		this.#indent = indent;
+
+		[this.#locations, this.#gaps] = spare ?? [new Int32Array(2048), new Int32Array(1025)];
+		spare = null;
 	}
 
 	indent() {
@@ -482,11 +487,14 @@ export class Printer {
 	}
 
 	/**
-	 * The root visitor already adds the location of the node
+	 * Write a node that consists of nothing but `content`
 	 * @param {string} content
+	 * @param {NonNullable<BaseNode['loc']>} loc
 	 */
-	_leaf(content) {
+	_leaf(content, { start, end }) {
+		this.location(start.line, start.column);
 		this.write(content);
+		this.location(end.line, end.column);
 	}
 
 	/** @param {BaseNode} node */
@@ -677,6 +685,19 @@ export class Printer {
 				if (command === margin_newline) this.newline();
 			}
 		}
+	}
+
+	/** Must be called once everything is printed, so that the memory can be used again */
+	finish() {
+		const locations = this.#locations;
+		const gaps = this.#gaps;
+		const end = (this.#length >> 1) + 1;
+
+		this.#locations = locations.slice(0, this.#length);
+		this.#gaps = gaps.slice(0, end);
+
+		// don't hold on to a lot of memory because of a single large file
+		if (locations.length <= MAX_SPARE_LENGTH) spare = [locations, gaps.fill(0, 0, end)];
 	}
 
 	/** @param {boolean} encoded whether to return a VLQ string, or an array of segments per line */

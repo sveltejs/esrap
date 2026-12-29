@@ -350,3 +350,36 @@ test.each([
 	expect(direct.code).toBe(collected.code);
 	expect(direct.map.mappings).toBe(collected.map.mappings);
 });
+
+test('sourcemaps are independent of what is printed afterwards or in the meantime', () => {
+	const parse = (/** @type {string} */ source) => acornParse(source, { fileExtension: 'js' }).ast;
+	const [a, b] = [parse('foo(bar, [baz]);\n'.repeat(200)), parse('a = b + c;\n'.repeat(300))];
+
+	const expected_a = print(a, ts()).map.mappings;
+	const expected_b = print(b, ts()).map.mappings;
+
+	const first = print(a, ts());
+	const second = print(b, ts());
+	expect(second.map.mappings).toBe(expected_b);
+	expect(first.map.mappings).toBe(expected_a);
+
+	/** @type {any} */
+	let inner;
+
+	const outer = print(
+		a,
+		ts({
+			getLeadingComments: () => {
+				inner ??= print(b, ts());
+				return undefined;
+			}
+		})
+	);
+
+	expect(outer.map.mappings).toBe(expected_a);
+	expect(inner.map.mappings).toBe(expected_b);
+
+	const broken = /** @type {any} */ ({ type: 'Program', body: [a.body[0], { type: 'Nope' }] });
+	expect(() => print(broken, ts())).toThrow('Not implemented: Nope');
+	expect(print(a, ts()).map.mappings).toBe(expected_a);
+});

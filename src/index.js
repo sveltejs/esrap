@@ -67,6 +67,8 @@ export function print(node, visitors, opts = {}) {
 		printer.run(context._commands);
 	}
 
+	printer.finish();
+
 	/** @type {SourceMap} */
 	let map;
 

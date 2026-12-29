@@ -1108,6 +1108,22 @@ export default (options = {}) => {
 			if (parent === null) next_index = -1;
 
 			const { loc } = node;
+			// These make up most of the nodes, so it's worth printing them with as few calls as possible.
+			// This only applies to a `Printer`, as otherwise their visitors could have been replaced
+			if (
+				loc &&
+				/** @type {any} */ (context)._leaf &&
+				!options.getLeadingComments &&
+				!options.getTrailingComments
+			) {
+				const content = leaf_content(/** @type {any} */ (node), type);
+
+				if (content && (comment_index >= comments.length || !has_leading_comment(node))) {
+					/** @type {any} */ (context)._leaf(content, loc);
+					return;
+				}
+			}
+
 			let jsdoc_type_casts = 0;
 
 			if (loc) {
@@ -1467,7 +1483,7 @@ export default (options = {}) => {
 				token(context, node.name, node);
 			} else {
 				// Preserve the original span for renamed identifiers and Unicode escapes.
-				context._leaf(node.name, node);
+				context.write(node.name, node);
 			}
 
 			// optional parameters (`a?: T`) carry `optional` on the identifier
@@ -1644,7 +1660,7 @@ export default (options = {}) => {
 							? quote(node.value, quote_char)
 							: String(node.value));
 
-			context._leaf(value, node);
+			context.write(value, node);
 		},
 
 		LogicalExpression: shared['BinaryExpression|LogicalExpression'],
@@ -3098,6 +3114,31 @@ function handle_var_declarator(node, context, no_in) {
 	if (node.init) {
 		context.write(' = ');
 		maybe_wrap(context, node.init, no_in && contains_in_operator(node.init));
+	}
+}
+
+/**
+ * The code for nodes that only consist of a single token
+ * @param {any} node
+ * @param {string} type
+ * @returns {string | undefined}
+ */
+function leaf_content(node, type) {
+	switch (type) {
+		case 'Identifier':
+			return node.typeAnnotation || node.optional || node.definite || node.decorators
+				? undefined
+				: node.name;
+		case 'Literal':
+			return node.raw;
+		case 'ThisExpression':
+			return 'this';
+		case 'TSStringKeyword':
+			return 'string';
+		case 'TSNumberKeyword':
+			return 'number';
+		case 'TSBooleanKeyword':
+			return 'boolean';
 	}
 }
 
