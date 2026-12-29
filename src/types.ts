@@ -27,18 +27,7 @@ type TSExpressionWithTypeArguments = {
 	expression: any;
 };
 
-export interface Location {
-	type: 'Location';
-	line: number;
-	column: number;
-}
-
-export interface IndentChange {
-	type: 'IndentChange';
-	offset: number;
-}
-
-export type Command = string | number | Location | Command[];
+export type Command = string | number | null | Command[];
 
 export interface PrintOptions {
 	sourceMapSource?: string;

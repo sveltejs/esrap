@@ -2,6 +2,7 @@
 /** @import { BaseNode, Visitors } from '../../types.js' */
 /** @import { TSOptions, BaseComment } from '../types.js' */
 import { Context } from 'esrap';
+import { indent, indent_newline, margin_newline, measure, newline } from '../../context.js';
 
 // Keep the public type parser-independent while checking all expression kinds.
 /**
@@ -85,13 +86,16 @@ const OPERATOR_PRECEDENCE = {
  */
 const BINDINGS = new WeakSet();
 
+/** Whether anything printed so far had a type cast. Until then, there's no need to track bindings */
+let has_type_casts = false;
+
 /**
  * Marks a binding pattern and all of its nested binding targets.
  * @param {object | null | undefined} node
  * @returns {void}
  */
 function track_binding(node) {
-	if (!node || typeof node !== 'object') return;
+	if (!has_type_casts || !node || typeof node !== 'object') return;
 
 	BINDINGS.add(node);
 
@@ -487,65 +491,64 @@ export default (options = {}) => {
 	 * @param {boolean} pad
 	 */
 	function sequence(context, nodes, until, pad, separator = ',', trailing_newline = true) {
+		const commands = context._commands;
+		const open = context._slot();
+
 		let multiline = false;
-		let length = -1;
+		let prev_multiline = false;
 
-		/** @type {boolean[]} */
-		const multiline_nodes = [];
+		// The whitespace between nodes can only be determined once they've all been visited.
+		// Until then, each slot refers to the previous one — the lowest bit is whether the
+		// slot includes a margin, the rest is the index of the previous slot
+		let slot = 0;
 
-		const children = nodes.map((child, i) => {
-			const child_context = context.new();
-			if (child) child_context.visit(child);
+		for (let i = 0; i < nodes.length; i += 1) {
+			const child = nodes[i];
+			const is_last = i === nodes.length - 1;
 
-			multiline_nodes[i] = child_context.multiline;
+			if (child && i > 0) slot = context._slot(slot << 1);
 
-			if (i < nodes.length - 1 || !child) {
-				child_context.write(separator);
+			const state = context._enter();
+			if (child) context.visit(child);
+
+			const child_multiline = context.multiline;
+
+			if (!is_last || !child) {
+				context.write(separator);
 			}
 
-			const next = i === nodes.length - 1 ? until : nodes[i + 1]?.loc?.start || null;
-			flush_trailing_comments(child_context, child?.loc?.end || null, next);
+			const next = is_last ? until : nodes[i + 1]?.loc?.start || null;
+			flush_trailing_comments(context, child?.loc?.end || null, next);
 
-			length += child_context.measure() + 1;
-			multiline ||= child_context.multiline;
+			multiline ||= context.multiline;
+			context._exit(state);
 
-			return child_context;
-		});
+			if (
+				prev_multiline &&
+				child_multiline &&
+				!(has_object_or_array_value(nodes[i - 1]) && has_object_or_array_value(child))
+			) {
+				/** @type {number} */ (commands[slot]) |= 1;
+			}
 
+			prev_multiline = child_multiline;
+		}
+
+		// only the length of the nodes matters, and only up to the maximum
+		const length = multiline ? 0 : measure(commands, open, 60) + nodes.length - 1;
 		multiline ||= length > 60;
 
 		if (multiline) {
-			context.indent();
-			context.newline();
+			commands[open] = indent_newline;
+			context.multiline = true;
 		} else if (pad && length > 0) {
-			context.write(' ');
+			commands[open] = ' ';
 		}
 
-		/** @type {Context | null} */
-		let prev = null;
-
-		for (let i = 0; i < nodes.length; i += 1) {
-			const child = children[i];
-
-			if (prev !== null) {
-				if (multiline_nodes[i - 1] && multiline_nodes[i]) {
-					if (!has_object_or_array_value(nodes[i - 1]) || !has_object_or_array_value(nodes[i])) {
-						context.margin();
-					}
-				}
-
-				if (nodes[i]) {
-					if (multiline) {
-						context.newline();
-					} else {
-						context.write(' ');
-					}
-				}
-			}
-
-			context.append(child);
-
-			prev = child;
+		while (slot > 0) {
+			const value = /** @type {number} */ (commands[slot]);
+			commands[slot] = multiline ? (value & 1 ? margin_newline : newline) : ' ';
+			slot = value >> 1;
 		}
 
 		flush_comments_until(context, nodes[nodes.length - 1]?.loc?.end ?? null, until, false);
@@ -575,18 +578,17 @@ export default (options = {}) => {
 			const child = node.body[i];
 			if (child.type === 'EmptyStatement') continue;
 
-			const child_context = context.new();
-			child_context.visit(child);
+			const slot = prev_type === null ? -1 : context._slot();
+			const state = context._enter();
+			context.visit(child);
+			const { multiline } = context;
+			context._exit(state);
 
-			if (prev_type !== null) {
-				if (child_context.multiline || prev_multiline || child.type !== prev_type) {
-					context.margin();
-				}
-
-				context.newline();
+			if (slot !== -1) {
+				context._commands[slot] =
+					multiline || prev_multiline || child.type !== prev_type ? margin_newline : newline;
+				context.multiline = true;
 			}
-
-			context.append(child_context);
 
 			flush_trailing_comments(
 				context,
@@ -595,7 +597,7 @@ export default (options = {}) => {
 			);
 
 			prev_type = child.type;
-			prev_multiline = child_context.multiline;
+			prev_multiline = multiline;
 		}
 
 		if (node.loc) {
@@ -653,13 +655,16 @@ export default (options = {}) => {
 		'BlockStatement|ClassBody': (node, context) => {
 			token(context, '{', node);
 
-			const child_context = context.new();
-			body(child_context, node);
+			const slot = context._slot();
+			const state = context._enter();
+			body(context, node);
+			const empty = context.empty();
+			context._exit(state);
 
-			if (!child_context.empty()) {
-				context.indent();
-				context.newline();
-				context.append(child_context);
+			if (empty) {
+				context._commands.length = slot;
+			} else {
+				context._commands[slot] = indent_newline;
 				context.dedent();
 				context.newline();
 			}
@@ -699,60 +704,67 @@ export default (options = {}) => {
 
 			if (node.typeArguments) context.visit(node.typeArguments);
 
-			const open = context.new();
-			const join = context.new();
-
 			context.write('(');
-			context.append(open);
+
+			const commands = context._commands;
+			const args = node.arguments;
+			const last = args.length - 1;
+			const open = context._slot();
 
 			// if the final argument is multiline, it doesn't need to force all the
 			// other arguments to also be multiline
-			const child_context = context.new();
-			const final_context = context.new();
+			let multiline = false;
 
-			context.append(child_context);
-			context.append(final_context);
+			// The whitespace between arguments can only be determined once all but the final
+			// one have been visited. Until then, each slot is the index of the previous one
+			let slot = 0;
 
-			for (let i = 0; i < node.arguments.length; i += 1) {
-				const is_last = i === node.arguments.length - 1;
-				const context = is_last ? final_context : child_context;
-				const arg = node.arguments[i];
+			if (last > 0) {
+				const state = context._enter();
+
+				for (let i = 0; i < last; i += 1) {
+					const arg = args[i];
+					context.visit(arg);
+					context.write(',');
+
+					flush_trailing_comments(context, arg.loc?.end ?? null, args[i + 1]?.loc?.start ?? null);
+
+					slot = context._slot(slot);
+
+					// a trailing comment that ends with a newline makes the arguments multiline
+					context._exit(context._enter());
+				}
+
+				({ multiline } = context);
+				context._exit(state);
+			}
+
+			if (last >= 0) {
+				const arg = args[last];
+				const comment = comments[comment_index];
 
 				// special case — if final argument has a comment above it,
 				// we make the whole sequence multiline
-				if (
-					is_last &&
-					arg.loc &&
-					comments[comment_index] &&
-					comments[comment_index].loc &&
-					comments[comment_index].loc.start.line < arg.loc.start.line
-				) {
-					child_context.multiline = true;
+				if (arg.loc && comment?.loc && comment.loc.start.line < arg.loc.start.line) {
+					multiline = true;
 				}
 
+				const state = context._enter();
 				context.visit(arg);
-
-				if (!is_last) context.write(',');
-
-				const next = is_last
-					? (node.loc?.end ?? null)
-					: (node.arguments[i + 1]?.loc?.start ?? null);
-
-				flush_trailing_comments(context, arg.loc?.end ?? null, next);
-
-				if (!is_last) context.append(join);
+				flush_trailing_comments(context, arg.loc?.end ?? null, node.loc?.end ?? null);
+				context._exit(state);
 			}
 
-			context.multiline ||= child_context.multiline || final_context.multiline;
+			while (slot > 0) {
+				const previous = /** @type {number} */ (commands[slot]);
+				commands[slot] = multiline ? newline : ' ';
+				slot = previous;
+			}
 
-			if (child_context.multiline) {
-				open.indent();
-				open.newline();
-				join.newline();
+			if (multiline) {
+				commands[open] = indent_newline;
 				context.dedent();
 				context.newline();
-			} else {
-				join.write(' ');
 			}
 
 			context.write(')');
@@ -1077,25 +1089,35 @@ export default (options = {}) => {
 	/** @type {Visitors<TSESTree.Node>} */
 	const visitors = {
 		_(node, context, visit) {
-			write_additional_comments(context, options.getLeadingComments?.(node), 'leading');
+			if (options.getLeadingComments) {
+				write_additional_comments(context, options.getLeadingComments(node), 'leading');
+			}
 
+			if (parent === null) has_type_casts ||= comments.some(is_jsdoc_type_comment);
+
+			const { type, loc } = node;
 			let jsdoc_type_casts = 0;
 
-			if (node.loc) {
-				jsdoc_type_casts = flush_comments_until(
-					context,
-					null,
-					node.loc.start,
-					true,
-					has_leading_comment(node) && can_have_jsdoc_type_cast(node, parent)
-				);
+			if (loc) {
+				if (comment_index < comments.length && has_leading_comment(node)) {
+					jsdoc_type_casts = flush_comments_until(
+						context,
+						null,
+						loc.start,
+						true,
+						has_type_casts && can_have_jsdoc_type_cast(node, parent)
+					);
+				}
 
 				// the node starts here unless its decorators are printed later (they
 				// precede `loc.start`) or were printed already and `loc.start` is
 				// one of them (Acorn ranges a class from decorators written before
 				// its `export`; typescript-estree from `class`, which then starts here)
-				if (has_preceding_decorator(node) === printed_decorators.has(node)) {
-					context.location(node.loc.start.line, node.loc.start.column);
+				if (
+					has_preceding_decorator(node, type) ===
+					(exported_with_decorators > 0 && printed_decorators.has(node))
+				) {
+					context.location(loc.start.line, loc.start.column);
 				}
 			}
 
@@ -1108,8 +1130,8 @@ export default (options = {}) => {
 				parent = previous;
 			}
 
-			if (node.loc) {
-				context.location(node.loc.end.line, node.loc.end.column);
+			if (loc) {
+				context.location(loc.end.line, loc.end.column);
 			}
 
 			if (jsdoc_type_casts > 0) {
@@ -1120,11 +1142,13 @@ export default (options = {}) => {
 			// comments inside `{...}`. Flush them here, otherwise they are written
 			// by whichever node comes next — after the closing brace, where they
 			// are JSX text rather than a comment
-			if (node.type === 'JSXEmptyExpression' && node.loc) {
-				flush_comments_until(context, null, node.loc.end, false);
+			if (type === 'JSXEmptyExpression' && loc) {
+				flush_comments_until(context, null, loc.end, false);
 			}
 
-			write_additional_comments(context, options.getTrailingComments?.(node), 'trailing');
+			if (options.getTrailingComments) {
+				write_additional_comments(context, options.getTrailingComments(node), 'trailing');
+			}
 		},
 
 		AccessorProperty:
@@ -1216,32 +1240,32 @@ export default (options = {}) => {
 				EXPRESSIONS_PRECEDENCE[node.test.type] <= EXPRESSIONS_PRECEDENCE.ConditionalExpression;
 			maybe_wrap(context, node.test, wrap);
 
-			const consequent = context.new();
-			const alternate = context.new();
+			const commands = context._commands;
 
 			// TODO flush comments here, rather than in visitors
 
-			consequent.visit(node.consequent);
-			alternate.visit(node.alternate);
+			const before_consequent = context._slot();
+			commands.push('? ');
+			let state = context._enter();
+			context.visit(node.consequent);
+			let { multiline } = context;
+			context._exit(state);
 
-			if (
-				consequent.multiline ||
-				alternate.multiline ||
-				consequent.measure() + alternate.measure() > 50
-			) {
-				context.indent();
-				context.newline();
-				context.write('? ');
-				context.append(consequent);
-				context.newline();
-				context.write(': ');
-				context.append(alternate);
+			const before_alternate = context._slot();
+			commands.push(': ');
+			state = context._enter();
+			context.visit(node.alternate);
+			multiline ||= context.multiline;
+			context._exit(state);
+
+			// the four extra characters are `? ` and `: `
+			if (multiline || measure(commands, before_consequent, 54) > 54) {
+				commands[before_consequent] = indent_newline;
+				commands[before_alternate] = newline;
+				context.multiline = true;
 				context.dedent();
 			} else {
-				context.write(' ? ');
-				context.append(consequent);
-				context.write(' : ');
-				context.append(alternate);
+				commands[before_consequent] = commands[before_alternate] = ' ';
 			}
 		},
 
@@ -2845,6 +2869,9 @@ function inline_decorators(context, node) {
  */
 const printed_decorators = new WeakSet();
 
+/** How many of them are currently being visited */
+let exported_with_decorators = 0;
+
 /**
  * Visit an exported declaration minus its decorators, which have already been printed
  * @param {Context} context
@@ -2853,7 +2880,9 @@ const printed_decorators = new WeakSet();
 function visit_without_decorators(context, node) {
 	if ('decorators' in node && node.decorators && node.decorators.length > 0) {
 		printed_decorators.add(node);
+		exported_with_decorators += 1;
 		context.visit(node);
+		exported_with_decorators -= 1;
 		printed_decorators.delete(node);
 	} else {
 		context.visit(node);
@@ -3071,27 +3100,25 @@ function handle_var_declarator(node, context, no_in) {
  * Whether a node has a decorator whose `start` location precedes that of
  * the node itself, in which case we should not emit a mapping yet
  * @param {TSESTree.Node} node
+ * @param {string} [type]
  */
-function has_preceding_decorator(node) {
-	if (node.type === 'ExportNamedDeclaration' || node.type === 'ExportDefaultDeclaration') {
+function has_preceding_decorator(node, type = node.type) {
+	if (type === 'ExportNamedDeclaration' || type === 'ExportDefaultDeclaration') {
 		// the declaration's decorators are printed before `export`, whichever
 		// side of it they were written on
-		const d = node.declaration;
+		const d = /** @type {TSESTree.ExportNamedDeclaration} */ (node).declaration;
 		return !!(d && 'decorators' in d && d.decorators && d.decorators.length > 0);
 	}
 
-	let n = node;
+	let { decorators } = /** @type {{ decorators?: TSESTree.Decorator[] }} */ (node);
 
-	if ('parameter' in n && 'decorators' in n.parameter) {
-		n = n.parameter;
+	if (type === 'TSParameterProperty') {
+		decorators =
+			/** @type {TSESTree.TSParameterProperty} */ (node).parameter?.decorators ?? decorators;
 	}
 
-	if ('decorators' in n) {
-		const loc = n.decorators?.[0]?.loc;
-		return loc ? before(loc.start, node.loc.start) : false;
-	}
-
-	return false;
+	const loc = decorators?.[0]?.loc;
+	return loc ? before(loc.start, node.loc.start) : false;
 }
 
 /**
@@ -3114,45 +3141,53 @@ function write_for_head_declaration(node, context, no_in = false) {
  * @param {boolean} [no_in]
  */
 function handle_var_declaration(node, context, no_in = false) {
-	const open = context.new();
-	const join = context.new();
-	const child_context = context.new();
-
-	context.append(child_context);
+	const commands = context._commands;
+	const { declarations } = node;
+	const start = commands.length;
+	const state = context._enter();
 
 	if (node.declare) {
-		token(child_context, 'declare', node);
-		child_context.write(' ');
-		child_context.write(node.kind);
+		token(context, 'declare', node);
+		context.write(' ');
+		context.write(node.kind);
 	} else {
-		token(child_context, node.kind, node);
+		token(context, node.kind, node);
 	}
-	child_context.write(' ');
+	context.write(' ');
 
-	child_context.append(open);
+	const open = context._slot();
 
-	let first = true;
+	// Each slot is the index of the previous one, until we know whether to use newlines
+	let slot = 0;
 
-	for (const d of node.declarations) {
-		if (!first) child_context.append(join);
-		first = false;
+	for (let i = 0; i < declarations.length; i += 1) {
+		if (i > 0) {
+			commands.push(',');
+			slot = context._slot(slot);
+		}
 
-		handle_var_declarator(d, child_context, no_in);
+		handle_var_declarator(declarations[i], context, no_in);
 	}
 
-	const length = child_context.measure() + 2 * (node.declarations.length - 1);
+	const { multiline } = context;
+	context._exit(state);
 
-	const multiline = child_context.multiline || (node.declarations.length > 1 && length > 50);
+	if (declarations.length > 1) {
+		// each separator is two characters, one of which was already written
+		const max = 50 - (declarations.length - 1);
+		const wrap = multiline || measure(commands, start, max) > max;
 
-	if (multiline) {
-		context.multiline = true;
+		while (slot > 0) {
+			const previous = /** @type {number} */ (commands[slot]);
+			commands[slot] = wrap ? newline : ' ';
+			slot = previous;
+		}
 
-		if (node.declarations.length > 1) open.indent();
-		join.write(',');
-		join.newline();
-		if (node.declarations.length > 1) context.dedent();
-	} else {
-		join.write(', ');
+		if (wrap) {
+			commands[open] = indent;
+			context.multiline = true;
+			context.dedent();
+		}
 	}
 }
 
