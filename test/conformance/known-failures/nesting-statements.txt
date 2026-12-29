@@ -1,0 +1,100 @@
+4563 checked, 98 failed
+
+different AST: async function* f() { for ((let);;); }
+invalid syntax: async function* f() { for ((let) of x); }
+invalid syntax: async function* f() { for ((let) in x); }
+different AST: async function* f() { ((let)[x]); }
+different AST: async function* f() { ((a<T>) + x); }
+different AST: async function* f() { ((a<T>) - x); }
+invalid syntax: async function* f() { ((a as T) < x); }
+invalid syntax: async function* f() { ((a satisfies T) < x); }
+invalid syntax: async function* f() { ((a<T>) < x); }
+invalid syntax: async function* f() { ((a as T) << x); }
+invalid syntax: async function* f() { ((a satisfies T) << x); }
+different AST: async function* f() { ((a == b) as T); }
+different AST: async function* f() { ((a & b) as T); }
+invalid syntax: async function* f() { ((let) as T); }
+different AST: async function* f() { ((a == b) satisfies T); }
+different AST: async function* f() { ((a & b) satisfies T); }
+invalid syntax: async function* f() { ((let) satisfies T); }
+invalid syntax: async function* f() { ((a<T>)<T>); }
+invalid syntax: async function* f() { for (((let).x);;); }
+different AST: async function* f() { for (((let)[x]);;); }
+invalid syntax: async function* f() { for (((let)?.x);;); }
+invalid syntax: async function* f() { for (((let)());;); }
+invalid syntax: async function* f() { for (((let)?.());;); }
+invalid syntax: async function* f() { for (((let)`t`);;); }
+different AST: async function* f() { for (((a<T>) + x);;); }
+invalid syntax: async function* f() { for (((let) + x);;); }
+different AST: async function* f() { for (((a<T>) - x);;); }
+invalid syntax: async function* f() { for (((let) - x);;); }
+invalid syntax: async function* f() { for (((let) * x);;); }
+invalid syntax: async function* f() { for (((let) ** x);;); }
+invalid syntax: async function* f() { for (((a as T) < x);;); }
+invalid syntax: async function* f() { for (((a satisfies T) < x);;); }
+invalid syntax: async function* f() { for (((a<T>) < x);;); }
+invalid syntax: async function* f() { for (((let) < x);;); }
+invalid syntax: async function* f() { for (((a as T) << x);;); }
+invalid syntax: async function* f() { for (((a satisfies T) << x);;); }
+invalid syntax: async function* f() { for (((let) << x);;); }
+invalid syntax: async function* f() { for (((let) & x);;); }
+invalid syntax: async function* f() { for (((let) && x);;); }
+invalid syntax: async function* f() { for (((let) || x);;); }
+invalid syntax: async function* f() { for (((let) ?? x);;); }
+invalid syntax: async function* f() { for (((let) ? x : y);;); }
+different AST: async function* f() { for (((a == b) as T);;); }
+different AST: async function* f() { for (((a & b) as T);;); }
+invalid syntax: async function* f() { for (((let) as T);;); }
+different AST: async function* f() { for (((a == b) satisfies T);;); }
+different AST: async function* f() { for (((a & b) satisfies T);;); }
+invalid syntax: async function* f() { for (((let) satisfies T);;); }
+invalid syntax: async function* f() { for (((let)!);;); }
+invalid syntax: async function* f() { for (((a<T>)<T>);;); }
+invalid syntax: async function* f() { for (((let)<T>);;); }
+invalid syntax: async function* f() { for (((let).x) of x); }
+different AST: async function* f() { for (((let)[x]) of x); }
+invalid syntax: async function* f() { for (((let) as T) of x); }
+invalid syntax: async function* f() { for (((let) satisfies T) of x); }
+invalid syntax: async function* f() { for (((let)!) of x); }
+different AST: export default (function () {});
+different AST: export default (class {});
+different AST: export default ((function () {}) + x);
+different AST: export default ((class {}) + x);
+different AST: export default ((a<T>) + x);
+different AST: export default ((function () {}) - x);
+different AST: export default ((class {}) - x);
+different AST: export default ((a<T>) - x);
+invalid syntax: export default ((function () {}) * x);
+invalid syntax: export default ((class {}) * x);
+invalid syntax: export default ((function () {}) ** x);
+invalid syntax: export default ((class {}) ** x);
+invalid syntax: export default ((function () {}) < x);
+invalid syntax: export default ((class {}) < x);
+invalid syntax: export default ((a as T) < x);
+invalid syntax: export default ((a satisfies T) < x);
+invalid syntax: export default ((a<T>) < x);
+invalid syntax: export default ((function () {}) << x);
+invalid syntax: export default ((class {}) << x);
+invalid syntax: export default ((a as T) << x);
+invalid syntax: export default ((a satisfies T) << x);
+invalid syntax: export default ((function () {}) in x);
+invalid syntax: export default ((class {}) in x);
+invalid syntax: export default ((function () {}) & x);
+invalid syntax: export default ((class {}) & x);
+invalid syntax: export default ((function () {}) && x);
+invalid syntax: export default ((class {}) && x);
+invalid syntax: export default ((function () {}) || x);
+invalid syntax: export default ((class {}) || x);
+invalid syntax: export default ((function () {}) ?? x);
+invalid syntax: export default ((class {}) ?? x);
+invalid syntax: export default ((function () {}) ? x : y);
+invalid syntax: export default ((class {}) ? x : y);
+invalid syntax: export default ((function () {}) as T);
+invalid syntax: export default ((class {}) as T);
+different AST: export default ((a == b) as T);
+different AST: export default ((a & b) as T);
+invalid syntax: export default ((function () {}) satisfies T);
+invalid syntax: export default ((class {}) satisfies T);
+different AST: export default ((a == b) satisfies T);
+different AST: export default ((a & b) satisfies T);
+invalid syntax: export default ((a<T>)<T>);

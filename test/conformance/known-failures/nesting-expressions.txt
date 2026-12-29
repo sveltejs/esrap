@@ -1,0 +1,19 @@
+3247 checked, 17 failed
+
+different AST: async function* f() { ((let)[x]); }
+invalid syntax: async function* f() { (new (import("a"))); }
+invalid syntax: async function* f() { (new (import("a"))()); }
+different AST: async function* f() { ((a<T>) + x); }
+different AST: async function* f() { ((a<T>) - x); }
+invalid syntax: async function* f() { ((a as T) < x); }
+invalid syntax: async function* f() { ((a satisfies T) < x); }
+invalid syntax: async function* f() { ((a<T>) < x); }
+invalid syntax: async function* f() { ((a as T) << x); }
+invalid syntax: async function* f() { ((a satisfies T) << x); }
+different AST: async function* f() { ((a == b) as T); }
+different AST: async function* f() { ((a & b) as T); }
+invalid syntax: async function* f() { ((let) as T); }
+different AST: async function* f() { ((a == b) satisfies T); }
+different AST: async function* f() { ((a & b) satisfies T); }
+invalid syntax: async function* f() { ((let) satisfies T); }
+invalid syntax: async function* f() { ((a<T>)<T>); }
