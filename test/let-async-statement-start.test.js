@@ -9,6 +9,8 @@ test.each([
 	'(let as T);',
 	'(let satisfies T);',
 	'let! as T;',
+	'(let[a]?.b as T);',
+	'for ((let?.a as T); ; ) ;',
 	'(let as T).a;',
 	'(let as T)!;',
 	'(let as T) = a;'

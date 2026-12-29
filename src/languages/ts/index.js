@@ -826,7 +826,7 @@ export default (options = {}) => {
 					node.left.type === 'Identifier' &&
 					node.left.name === 'async';
 
-				maybe_wrap(context, node.left, is_async || starts_with_let(node.left, false));
+				maybe_wrap(context, node.left, is_async || needs_leading_parens(node.left, false));
 			}
 
 			context.write(node.type === 'ForInStatement' ? ' in ' : ' of ');
@@ -1393,8 +1393,7 @@ export default (options = {}) => {
 		ExpressionStatement(node, context) {
 			// Avoid turning expressions into declarations or directives.
 			const wrap =
-				leads_with_curly_or_keyword(node.expression) ||
-				starts_with_let(node.expression, true) ||
+				needs_leading_parens(node.expression, true) ||
 				(node.expression.type === 'Literal' &&
 					typeof node.expression.value === 'string' &&
 					(!('directive' in node) || typeof node.directive !== 'string'));
@@ -1413,7 +1412,7 @@ export default (options = {}) => {
 					maybe_wrap(
 						context,
 						node.init,
-						contains_in_operator(node.init) || starts_with_let(node.init, false)
+						contains_in_operator(node.init) || needs_leading_parens(node.init, false)
 					);
 				}
 			}
@@ -2922,6 +2921,10 @@ function get_leading_child(node) {
 
 		case 'TSAsExpression':
 		case 'TSSatisfiesExpression':
+			return EXPRESSIONS_PRECEDENCE[node.expression.type] < EXPRESSIONS_PRECEDENCE[node.type]
+				? null
+				: node.expression;
+
 		case 'TSNonNullExpression':
 		case 'TSInstantiationExpression':
 			return get_unwrapped_operand(node.expression, EXPRESSIONS_PRECEDENCE[node.type]);
@@ -2946,13 +2949,17 @@ function get_unwrapped_operand(node, precedence) {
 }
 
 /**
- * True when printing `node` as an expression statement would begin with `{`,
- * `function`, or `class` — which the parser would misread as a block, function
- * declaration, or class declaration.
+ * Whether `node` needs parentheses because of what it starts with. In a statement, `{`,
+ * `function`, or `class` would be misread as a block, function declaration, or class
+ * declaration. Outside strict mode `let` can be an identifier, but not everywhere: `let[` starts
+ * a declaration in a statement, as does (almost) any `let` in the head of a `for` loop.
  * @param {TSESTree.Node} node
+ * @param {boolean} is_statement
  * @returns {boolean}
  */
-function leads_with_curly_or_keyword(node) {
+function needs_leading_parens(node, is_statement) {
+	/** @type {TSESTree.Node | null} */
+	let parent = null;
 	/** @type {TSESTree.Node | null} */
 	let current = node;
 
@@ -2962,48 +2969,25 @@ function leads_with_curly_or_keyword(node) {
 			case 'ObjectPattern':
 			case 'FunctionExpression':
 			case 'ClassExpression':
-				return true;
+				return is_statement;
+
+			case 'Identifier':
+				if (current.name !== 'let') return false;
+				if (!is_statement) return true;
+
+				return (
+					(parent?.type === 'MemberExpression' && parent.computed && !parent.optional) ||
+					// TypeScript takes `let as` to be the declaration of a variable called `as`
+					parent?.type === 'TSAsExpression' ||
+					parent?.type === 'TSSatisfiesExpression'
+				);
 		}
 
-		current = get_leading_child(current);
-	}
-
-	return false;
-}
-
-/**
- * Outside strict mode `let` can be an identifier, but not everywhere: `let[` starts
- * a declaration in a statement, as does (almost) any `let` in the head of a `for` loop.
- * @param {TSESTree.Node} node
- * @param {boolean} is_statement
- * @returns {boolean}
- */
-function starts_with_let(node, is_statement) {
-	/** @type {TSESTree.Node | null} */
-	let parent = null;
-	/** @type {TSESTree.Node | null} */
-	let current = node;
-
-	while (current && current.type !== 'Identifier') {
 		parent = current;
 		current = get_leading_child(current);
 	}
 
-	if (current?.name !== 'let') return false;
-	if (!is_statement) return true;
-
-	switch (parent?.type) {
-		case 'MemberExpression':
-			return parent.computed && !parent.optional;
-
-		// TypeScript takes `let as` to be the declaration of a variable called `as`
-		case 'TSAsExpression':
-		case 'TSSatisfiesExpression':
-			return true;
-
-		default:
-			return false;
-	}
+	return false;
 }
 
 /**
