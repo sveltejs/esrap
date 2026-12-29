@@ -5,7 +5,14 @@ import ts from '../src/languages/ts/index.js';
 import { acornParse } from './common.js';
 
 // `let` is only an identifier in sloppy mode, so these can't be samples
-test.each(['(let as T);', '(let satisfies T);', 'let! as T;'])('%s', (source) => {
+test.each([
+	'(let as T);',
+	'(let satisfies T);',
+	'let! as T;',
+	'(let as T).a;',
+	'(let as T)!;',
+	'(let as T) = a;'
+])('%s', (source) => {
 	const { ast } = acornParse(source, { sourceType: 'script' });
 	expect(print(ast, ts()).code).toBe(source);
 });
@@ -24,6 +31,11 @@ test.each([
 	'for ((let.a) of b) ;',
 	'for ((let[a]) in b) ;',
 	'for ((async) of a) ;',
+	'for (async in a) ;',
+	'async function f() {\n\tfor await (async of a) ;\n}',
+	'(let[a] = b) + c;',
+	'for ((let + a) * b; ; ) ;',
+	'for ((let?.a)[b]; ; ) ;',
 	'for (async.a of b) ;',
 	'for (let a of b) ;'
 ])('%s', (source) => {
