@@ -289,6 +289,33 @@ export default (options = {}) => {
 	/** @type {TSESTree.Node | null} */
 	let parent = null;
 
+	/** @type {Set<TSESTree.Node>} */
+	const ambiguous_comparisons = new Set();
+
+	/**
+	 * TypeScript takes `(a as T) < b, c > (d)` to be a call with type arguments
+	 * @param {TSESTree.Node} node
+	 */
+	function mark_ambiguous_comparisons(node) {
+		/** @type {Array<TSESTree.Node | null>} */
+		let list;
+
+		if (node.type === 'ArrayExpression') list = node.elements;
+		else if (node.type === 'CallExpression' || node.type === 'NewExpression') list = node.arguments;
+		else if (node.type === 'SequenceExpression') list = node.expressions;
+		else return;
+
+		let has_closing = false;
+
+		for (let i = list.length - 1; i >= 0; i -= 1) {
+			const child = list[i];
+			if (!child) continue;
+
+			if (has_closing && ends_with_cast_less_than(child)) ambiguous_comparisons.add(child);
+			has_closing ||= starts_with_greater_than(child);
+		}
+	}
+
 	/**
 	 * Write additional comments for a node
 	 * @param {Context} context
@@ -1110,8 +1137,13 @@ export default (options = {}) => {
 			const previous = parent;
 			parent = node;
 
+			mark_ambiguous_comparisons(node);
+			const wrap = ambiguous_comparisons.delete(node);
+
 			try {
+				if (wrap) write_bracket(context, '(');
 				visit(node);
+				if (wrap) write_bracket(context, ')');
 			} finally {
 				parent = previous;
 			}
@@ -2787,6 +2819,56 @@ function operand_needs_wrap(node, parent, is_right) {
 	}
 
 	return OPERATOR_PRECEDENCE[operator] < OPERATOR_PRECEDENCE[parent.operator];
+}
+
+/**
+ * Write a bracket that isn't in the source, without using up any tokens
+ * @param {Context} context
+ * @param {string} bracket
+ */
+function write_bracket(context, bracket) {
+	const child_context = new Context({});
+	child_context.write(bracket);
+	context.append(child_context);
+}
+
+/**
+ * Whether `node` ends with a comparison like `(a as T) < b`
+ * @param {TSESTree.Node} node
+ * @returns {boolean}
+ */
+function ends_with_cast_less_than(node) {
+	switch (node.type) {
+		case 'BinaryExpression':
+			return (
+				node.operator === '<' &&
+				(node.left.type === 'TSAsExpression' || node.left.type === 'TSSatisfiesExpression')
+			);
+		case 'LogicalExpression':
+			return ends_with_cast_less_than(node.right);
+		case 'ConditionalExpression':
+			return ends_with_cast_less_than(node.alternate);
+		default:
+			return false;
+	}
+}
+
+/**
+ * Whether `node` starts with a comparison like `a > b`
+ * @param {TSESTree.Node} node
+ * @returns {boolean}
+ */
+function starts_with_greater_than(node) {
+	switch (node.type) {
+		case 'BinaryExpression':
+			return node.operator[0] === '>' || starts_with_greater_than(node.left);
+		case 'LogicalExpression':
+			return starts_with_greater_than(node.left);
+		case 'ConditionalExpression':
+			return starts_with_greater_than(node.test);
+		default:
+			return false;
+	}
 }
 
 /**
