@@ -1,6 +1,15 @@
-/** @import { BaseNode, Command, Location, Visitors, PrintOptions } from './types.js' */
-import { encode } from '@jridgewell/sourcemap-codec';
-import { Context, dedent, indent, margin, newline, space } from './context.js';
+/** @import { BaseNode, Command, Visitors, PrintOptions } from './types.js' */
+import {
+	Context,
+	dedent,
+	indent,
+	indent_newline,
+	margin,
+	margin_newline,
+	newline,
+	space
+} from './context.js';
+import { Mappings } from './mappings.js';
 import { Tokens } from './tokens.js';
 
 /** @type {(str: string) => string} str */
@@ -21,13 +30,13 @@ class SourceMap {
 	names = [];
 
 	/**
-	 * @param {[number, number, number, number][][]} mappings
+	 * @param {ReturnType<Mappings['finish']>} mappings
 	 * @param {PrintOptions} opts
 	 */
 	constructor(mappings, opts) {
 		this.sources = [opts.sourceMapSource || null];
 		this.sourcesContent = [opts.sourceMapContent || null];
-		this.mappings = opts.sourceMapEncodeMappings === false ? mappings : encode(mappings);
+		this.mappings = mappings;
 	}
 
 	/**
@@ -43,6 +52,101 @@ class SourceMap {
 	toUrl() {
 		return 'data:application/json;charset=utf-8;base64,' + btoa(this.toString());
 	}
+}
+
+/**
+ * Turn commands into code — or, if `mappings` is provided, populate that instead
+ * @param {Command[]} commands
+ * @param {string} indent_str
+ * @param {Mappings | null} mappings
+ */
+function render(commands, indent_str, mappings) {
+	let code = '';
+	let current_newline = '\n';
+
+	let needs_newline = false;
+	let needs_margin = false;
+	let needs_space = false;
+
+	/**
+	 * Locations must not flush whitespace, but should follow it if more text is written
+	 * @type {number[]}
+	 */
+	const pending_locations = [];
+
+	/**
+	 * Where to continue after the commands of an appended context
+	 * @type {[commands: Command[], index: number][]}
+	 */
+	const stack = [];
+
+	for (let i = 0; ; i += 1) {
+		if (i >= commands.length) {
+			const parent = stack.pop();
+			if (!parent) break;
+			[commands, i] = parent;
+			continue;
+		}
+
+		const command = commands[i];
+
+		if (typeof command === 'string') {
+			let str = command;
+
+			if (needs_newline || needs_space) {
+				str = needs_newline ? current_newline : ' ';
+				if (needs_newline && needs_margin) str = '\n' + str;
+
+				// write the whitespace, then come back for the command itself
+				i -= 1;
+			} else if (pending_locations.length > 0) {
+				mappings?.add_all(pending_locations);
+				pending_locations.length = 0;
+			}
+
+			needs_newline = needs_margin = needs_space = false;
+
+			if (mappings) {
+				mappings.advance(str);
+			} else {
+				code += str;
+			}
+		} else if (command !== null && typeof command === 'object') {
+			stack.push([commands, i]);
+			commands = command;
+			i = -1;
+		} else if (command === null || command < 0) {
+			let line, column;
+
+			if (command === null) {
+				line = /** @type {number} */ (commands[++i]);
+				column = /** @type {number} */ (commands[++i]);
+			} else {
+				line = -command >> 10;
+				column = -command & 1023;
+			}
+
+			if (needs_newline || needs_space) {
+				if (mappings) pending_locations.push(line, column);
+			} else {
+				mappings?.add(line, column);
+			}
+		} else if (command === space) {
+			needs_space = true;
+		} else if (command === dedent) {
+			// `slice(0, -0)` would return an empty string, dropping the newline
+			current_newline = current_newline.slice(0, current_newline.length - indent_str.length);
+		} else {
+			if (command === indent || command === indent_newline) current_newline += indent_str;
+			if (command === margin || command === margin_newline) needs_margin = true;
+			if (command === newline || command >= margin_newline) needs_newline = true;
+		}
+	}
+
+	// Preserve trailing mappings without emitting trailing whitespace.
+	mappings?.add_all(pending_locations);
+
+	return code;
 }
 
 /**
@@ -63,135 +167,22 @@ export function print(node, visitors, opts = {}) {
 
 	context.visit(node);
 
-	/** @typedef {[generatedColumn: number, sourceIndex: number, originalLine: number, originalColumn: number]} Segment */
-
-	let code = '';
-	let current_column = 0;
-
-	/** @type {Segment[][]} */
-	let mappings = [];
-
-	/** @type {Segment[]} */
-	let current_line = [];
-
-	/** @param {string} str */
-	function append(str) {
-		code += str;
-
-		for (let i = 0; i < str.length; i += 1) {
-			if (str[i] === '\n') {
-				mappings.push(current_line);
-				current_line = [];
-				current_column = 0;
-			} else {
-				current_column += 1;
-			}
-		}
-	}
-
-	let current_newline = '\n';
 	const indent_str = opts.indent ?? '\t';
-
-	let needs_newline = false;
-	let needs_margin = false;
-	let needs_space = false;
-
-	/** @type {Location[]} */
-	const pending_locations = [];
-
-	/** @param {Location} location */
-	function add_location(location) {
-		const prev = current_line[current_line.length - 1];
-
-		/** @type {Segment} */
-		const segment = [
-			current_column,
-			0, // source index is always zero
-			location.line - 1,
-			location.column
-		];
-
-		if (!prev || prev[0] !== segment[0] || prev[2] !== segment[2] || prev[3] !== segment[3]) {
-			current_line.push(segment);
-		}
-	}
-
-	function flush_locations() {
-		if (pending_locations.length === 0) return;
-
-		for (const location of pending_locations) {
-			add_location(location);
-		}
-
-		pending_locations.length = 0;
-	}
-
-	/** @param {Command} command */
-	function run(command) {
-		if (Array.isArray(command)) {
-			for (let i = 0; i < command.length; i += 1) {
-				run(command[i]);
-			}
-			return;
-		}
-
-		if (typeof command === 'number') {
-			if (command === newline) {
-				needs_newline = true;
-			} else if (command === margin) {
-				needs_margin = true;
-			} else if (command === space) {
-				needs_space = true;
-			} else if (command === indent) {
-				current_newline += indent_str;
-			} else if (command === dedent) {
-				// `slice(0, -0)` would return an empty string, dropping the newline
-				current_newline = current_newline.slice(0, current_newline.length - indent_str.length);
-			}
-
-			return;
-		}
-
-		if (typeof command === 'string') {
-			if (needs_newline) {
-				append(needs_margin ? '\n' + current_newline : current_newline);
-			} else if (needs_space) {
-				append(' ');
-			}
-
-			needs_margin = needs_newline = needs_space = false;
-
-			flush_locations();
-			append(command);
-			return;
-		}
-
-		if (command.type === 'Location') {
-			// Locations must not flush whitespace, but should follow it if more text is written.
-			if (needs_newline || needs_space) {
-				pending_locations.push(command);
-			} else {
-				add_location(command);
-			}
-		}
-	}
-
-	for (let i = 0; i < commands.length; i += 1) {
-		run(commands[i]);
-	}
-
-	// Preserve trailing mappings without emitting trailing whitespace.
-	flush_locations();
-	mappings.push(current_line);
 
 	/** @type {SourceMap} */
 	let map;
 
 	return {
-		code,
+		code: render(commands, indent_str, null),
 		// create sourcemap lazily in case we don't need it
 		get map() {
-			return (map ??= new SourceMap(mappings, opts));
+			if (!map) {
+				const mappings = new Mappings(opts.sourceMapEncodeMappings !== false);
+				render(commands, indent_str, mappings);
+				map = new SourceMap(mappings.finish(), opts);
+			}
+
+			return map;
 		}
 	};
 }

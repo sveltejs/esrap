@@ -6,12 +6,26 @@ export const newline = 1;
 export const indent = 2;
 export const dedent = 3;
 export const space = 4;
+export const noop = 5;
+export const margin_newline = 6;
+export const indent_newline = 7;
 
 export class Context {
 	#visitors;
-	#commands;
 	#tokens;
 	#has_newline = false;
+
+	/**
+	 * Where the content of the current scope starts — see `_enter`
+	 */
+	#start = 0;
+
+	/**
+	 * A flat list of commands. A location is either a negative number, with the column
+	 * in the lowest 10 bits, or `null` followed by a line and a column
+	 * @internal
+	 */
+	_commands;
 
 	multiline = false;
 
@@ -23,36 +37,36 @@ export class Context {
 	 */
 	constructor(visitors, commands = [], tokens = null) {
 		this.#visitors = visitors;
-		this.#commands = commands;
+		this._commands = commands;
 		this.#tokens = tokens;
 	}
 
 	indent() {
-		this.#commands.push(indent);
+		this._commands.push(indent);
 	}
 
 	dedent() {
-		this.#commands.push(dedent);
+		this._commands.push(dedent);
 	}
 
 	margin() {
-		this.#commands.push(margin);
+		this._commands.push(margin);
 	}
 
 	newline() {
 		this.#has_newline = true;
-		this.#commands.push(newline);
+		this._commands.push(newline);
 	}
 
 	space() {
-		this.#commands.push(space);
+		this._commands.push(space);
 	}
 
 	/**
 	 * @param {Context} context
 	 */
 	append(context) {
-		this.#commands.push(context.#commands);
+		this._commands.push(context._commands);
 
 		if (this.#has_newline || context.multiline) {
 			this.multiline = true;
@@ -74,19 +88,19 @@ export class Context {
 
 		if (node?.loc) {
 			this.location(node.loc.start.line, node.loc.start.column);
-			this.#commands.push(content);
+			this._commands.push(content);
 			this.location(node.loc.end.line, node.loc.end.column);
 		} else if (token && value) {
 			const start = content.indexOf(value);
 			const end = start + value.length;
 
-			if (start > 0) this.#commands.push(content.slice(0, start));
+			if (start > 0) this._commands.push(content.slice(0, start));
 			this.location(token.start.line, token.start.column);
-			this.#commands.push(value);
+			this._commands.push(value);
 			this.location(token.end.line, token.end.column);
-			if (end < content.length) this.#commands.push(content.slice(end));
+			if (end < content.length) this._commands.push(content.slice(end));
 		} else {
-			this.#commands.push(content);
+			this._commands.push(content);
 		}
 
 		if (this.#has_newline) {
@@ -100,23 +114,37 @@ export class Context {
 	 * @param {number} column
 	 */
 	location(line, column) {
-		this.#commands.push({ type: 'Location', line, column });
+		const commands = this._commands;
+
+		// virtually all locations fit in a single small integer, which is much cheaper
+		if (line > 0 && line < 1 << 20 && column >= 0 && column < 1 << 10) {
+			const location = -((line << 10) | column);
+
+			// a node often starts or ends in the same place as its parent
+			if (commands[commands.length - 1] !== location) commands.push(location);
+		} else {
+			commands.push(null, line, column);
+		}
 	}
 
 	/**
 	 * @param {{ type: string }} node
 	 */
 	visit(node) {
-		const visitor = this.#visitors[node.type];
+		const { type } = node;
+
+		// custom visitors can be replaced while printing, so these must not be cached
+		const visitor = this.#visitors[type];
+		const root = this.#visitors._;
 
 		if (!visitor) {
-			let message = `Not implemented: ${node.type}`;
+			let message = `Not implemented: ${type}`;
 
-			if (node.type.includes('TS')) {
+			if (type.includes('TS')) {
 				message += ` (consider using 'esrap/languages/ts')`;
 			}
 
-			if (node.type.includes('JSX')) {
+			if (type.includes('JSX')) {
 				message += ` (consider using 'esrap/languages/tsx')`;
 			}
 
@@ -126,9 +154,9 @@ export class Context {
 		const tokens = this.#tokens;
 		const previous = tokens?.enter(node);
 
-		if (this.#visitors._) {
+		if (root) {
 			// @ts-ignore
-			this.#visitors._(node, this, (node) => visitor(node, this));
+			root.call(this.#visitors, node, this, (node) => visitor(node, this));
 		} else {
 			// @ts-ignore
 			visitor(node, this);
@@ -138,51 +166,85 @@ export class Context {
 	}
 
 	empty() {
-		return !this.#commands.some(has_content);
+		return measure(this._commands, this.#start, 0) === 0;
 	}
 
 	measure() {
-		return measure(this.#commands);
+		return measure(this._commands, this.#start);
 	}
 
 	new() {
 		return new Context(this.#visitors, [], this.#tokens);
 	}
+
+	/**
+	 * Start a scope. Until the corresponding `_exit`, this behaves like a new child context
+	 * that has yet to be appended, without the cost of creating one
+	 * @internal
+	 * @returns {number} the state to pass to `_exit`
+	 */
+	_enter() {
+		const state = (this.#start << 2) | (this.multiline ? 2 : 0) | (this.#has_newline ? 1 : 0);
+
+		this.#start = this._commands.length;
+		this.multiline = this.#has_newline = false;
+
+		return state;
+	}
+
+	/**
+	 * @internal
+	 * @param {number} state
+	 */
+	_exit(state) {
+		this.#start = state >> 2;
+		this.#has_newline = (state & 1) > 0;
+		this.multiline ||= (state & 3) > 0;
+	}
+
+	/**
+	 * Reserve a place for whitespace that depends on what comes after it.
+	 * The caller must replace the command at the returned index
+	 * @internal
+	 * @param {number} [value]
+	 */
+	_slot(value = noop) {
+		return this._commands.push(value) - 1;
+	}
+
+	/**
+	 * Like `write`, but returns a command that can replace one that was written earlier
+	 * @internal
+	 * @param {string} content
+	 * @returns {Command}
+	 */
+	_token(content) {
+		if (!this.#tokens) return content;
+
+		const context = this.new();
+		context.write(content);
+		return context._commands;
+	}
 }
 
 /**
- *
+ * The number of characters in `commands`. Stops counting once it exceeds `limit`
  * @param {Command[]} commands
  * @param {number} [from]
- * @param {number} [to]
+ * @param {number} [limit]
  */
-function measure(commands, from = 0, to = commands.length) {
+export function measure(commands, from = 0, limit = Infinity) {
 	let total = 0;
 
-	for (let i = from; i < to; i += 1) {
+	for (let i = from; i < commands.length && total <= limit; i += 1) {
 		const command = commands[i];
 
 		if (typeof command === 'string') {
 			total += command.length;
 		} else if (Array.isArray(command)) {
-			total += measure(command);
+			total += measure(command, 0, limit);
 		}
 	}
 
 	return total;
-}
-
-/**
- * @param {Command} command
- */
-function has_content(command) {
-	if (Array.isArray(command)) {
-		return command.some(has_content);
-	}
-
-	if (typeof command === 'string') {
-		return command.length > 0;
-	}
-
-	return false;
 }
