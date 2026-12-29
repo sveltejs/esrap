@@ -301,7 +301,7 @@ export default (options = {}) => {
 			!computed &&
 			key.type === 'Literal' &&
 			typeof value !== 'string' &&
-			Object.is(Number(raw ?? value), -0);
+			Object.is(Number(raw || value), -0);
 
 		// `{ -0: x }` is invalid, and `-0` and `0` are the same key
 		if (is_negative_zero) unsigned_zeros.add(key);

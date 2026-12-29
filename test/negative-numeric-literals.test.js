@@ -102,21 +102,23 @@ test('negative zero is not a valid key', () => {
 	`);
 });
 
-test.each([{ value: -0 }, { value: -0, raw: '-0' }, { value: 0, raw: '-0' }])(
-	'a negative zero can be both a key and a value: %o',
-	(literal) => {
-		const zero = { type: 'Literal', ...literal };
-		const property = {
-			type: 'Property',
-			kind: 'init',
-			computed: false,
-			method: false,
-			shorthand: false,
-			key: zero,
-			value: zero
-		};
-		const object = { type: 'ObjectExpression', properties: [property] };
+test.each([
+	{ value: -0 },
+	{ value: -0, raw: '' },
+	{ value: -0, raw: '-0' },
+	{ value: 0, raw: '-0' }
+])('a negative zero can be both a key and a value: %o', (literal) => {
+	const zero = { type: 'Literal', ...literal };
+	const property = {
+		type: 'Property',
+		kind: 'init',
+		computed: false,
+		method: false,
+		shorthand: false,
+		key: zero,
+		value: zero
+	};
+	const object = { type: 'ObjectExpression', properties: [property] };
 
-		expect(print(object, ts()).code).toBe('{ 0: -0 }');
-	}
-);
+	expect(print(object, ts()).code).toBe('{ 0: -0 }');
+});
