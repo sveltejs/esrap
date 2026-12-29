@@ -7,7 +7,7 @@ import * as typescript_estree from '@typescript-eslint/typescript-estree';
 import { test } from 'vitest';
 import { print } from '../../src/index.js';
 import ts from '../../src/languages/ts/index.js';
-import { check, expect_known_failures, normalize } from './utils.js';
+import { check, expect_no_failures, normalize } from './utils.js';
 
 // prettier-ignore
 const expressions = [
@@ -84,10 +84,10 @@ function in_function(source) {
 }
 
 /**
- * @param {string} name
  * @param {string[]} sources
+ * @param {number} minimum
  */
-async function check_all(name, sources) {
+function check_all(sources, minimum) {
 	const failures = [];
 	let checked = 0;
 
@@ -108,36 +108,39 @@ async function check_all(name, sources) {
 		if (failure) failures.push(`${failure}: ${source}`);
 	}
 
-	await expect_known_failures(name, checked, failures);
+	expect_no_failures(failures, checked, minimum);
 }
 
-test('expressions in expressions', { timeout: 60_000 }, async () => {
+test('expressions in expressions', { timeout: 60_000 }, () => {
 	const sources = combine(expression_parents, expressions);
-	await check_all(
-		'nesting-expressions',
-		sources.map((source) => in_function(`(${source});`))
+	check_all(
+		sources.map((source) => in_function(`(${source});`)),
+		3_200
 	);
 });
 
-test('expressions in statements', { timeout: 60_000 }, async () => {
+test('expressions in statements', { timeout: 60_000 }, () => {
 	// some places also care about what the expression starts with, as in `({}).x;`
 	const nested = combine(
 		expression_parents.filter((parent) => parent.startsWith('_')),
 		expressions
 	);
 
-	await check_all('nesting-statements', [
-		...combine(statements, expressions).map(in_function),
-		...combine(['_;', 'for (_;;);', 'for (_ of x);'], nested).map(in_function),
-		...combine(['export default _;'], [...expressions, ...nested]).filter(
-			(source) => !source.includes('yield') // not allowed at the top level
-		)
-	]);
+	check_all(
+		[
+			...combine(statements, expressions).map(in_function),
+			...combine(['_;', 'for (_;;);', 'for (_ of x);'], nested).map(in_function),
+			...combine(['export default _;'], [...expressions, ...nested]).filter(
+				(source) => !source.includes('yield') // not allowed at the top level
+			)
+		],
+		4_500
+	);
 });
 
-test('types in types', { timeout: 60_000 }, async () => {
-	await check_all(
-		'nesting-types',
-		combine(type_parents, types).map((source) => `type T = ${source};`)
+test('types in types', { timeout: 60_000 }, () => {
+	check_all(
+		combine(type_parents, types).map((source) => `type T = ${source};`),
+		500
 	);
 });

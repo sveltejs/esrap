@@ -3,17 +3,10 @@
 import { test } from 'vitest';
 import { print } from '../../src/index.js';
 import ts from '../../src/languages/ts/index.js';
-import {
-	check,
-	expect_known_failures,
-	normalize,
-	parse_acorn,
-	parse_oxc,
-	programs
-} from './utils.js';
+import { check, expect_no_failures, normalize, parse_acorn, parse_oxc, programs } from './utils.js';
 
 for (const [name, parse] of Object.entries({ acorn: parse_acorn, oxc: parse_oxc })) {
-	test(`programs keep their meaning, parser: ${name}`, { timeout: 60_000 }, async () => {
+	test(`programs keep their meaning, parser: ${name}`, { timeout: 60_000 }, () => {
 		const failures = [];
 		let checked = 0;
 
@@ -37,7 +30,7 @@ for (const [name, parse] of Object.entries({ acorn: parse_acorn, oxc: parse_oxc 
 			if (failure) failures.push(`${failure}: ${name} ${JSON.stringify(source)}`);
 		}
 
-		await expect_known_failures(`programs-${name}`, checked, failures);
+		expect_no_failures(failures, checked, 1_950);
 	});
 }
 
@@ -61,7 +54,7 @@ function collect_leaves(node, leaves = []) {
 
 // If printing didn't change the AST, the nth leaf of the output comes from the nth
 // leaf of the input. That tells us the correct mapping without having to write it down
-test('sourcemaps point to where each leaf came from', { timeout: 60_000 }, async () => {
+test('sourcemaps point to where each leaf came from', { timeout: 60_000 }, () => {
 	const failures = [];
 	let checked = 0;
 
@@ -101,5 +94,5 @@ test('sourcemaps point to where each leaf came from', { timeout: 60_000 }, async
 		}
 	}
 
-	await expect_known_failures('sourcemaps', checked, failures);
+	expect_no_failures(failures, checked, 6_500);
 });

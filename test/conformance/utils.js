@@ -148,17 +148,13 @@ export function check(expected, reparse) {
 }
 
 /**
- * Compares the failures with the ones we already know about, in `known-failures`.
- * This fails when something breaks, and also when something was fixed but is still
- * listed. In both cases `pnpm test -u` updates the list.
- *
- * The number of checks is part of the file so that we notice if they stop running.
- * @param {string} name
- * @param {number} checked
+ * Inputs that a parser rejects are skipped. `minimum` makes sure that doesn't happen to
+ * all of them, for example because a parser's options changed
  * @param {string[]} failures
+ * @param {number} checked
+ * @param {number} minimum
  */
-export async function expect_known_failures(name, checked, failures) {
-	const content = [`${checked} checked, ${failures.length} failed`, '', ...failures, ''].join('\n');
-	const file = path.join(import.meta.dirname, 'known-failures', `${name}.txt`);
-	await expect(content).toMatchFileSnapshot(file);
+export function expect_no_failures(failures, checked, minimum) {
+	expect(checked).toBeGreaterThanOrEqual(minimum);
+	expect(failures, `${failures.length} of ${checked} inputs failed`).toEqual([]);
 }

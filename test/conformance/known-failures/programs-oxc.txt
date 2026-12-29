@@ -1,6 +1,0 @@
-1979 checked, 4 failed
-
-different AST: 4f731d62a74ab666.js "(let[a]=b)\n"
-different AST: 50c6ab935ccb020a.module.js "export default (class{});"
-invalid syntax: 660f5a175a2d46ac.js "(let[a])"
-invalid syntax: 818ea8eaeef8b3da.js "(let[let])"

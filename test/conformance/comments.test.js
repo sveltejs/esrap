@@ -4,7 +4,7 @@
 import { test } from 'vitest';
 import { print } from '../../src/index.js';
 import ts from '../../src/languages/ts/index.js';
-import { check, expect_known_failures, normalize, parse_acorn, programs, same } from './utils.js';
+import { check, expect_no_failures, normalize, parse_acorn, programs, same } from './utils.js';
 
 // `test262-parser-tests` rarely has parentheses in places where a newline is significant
 const extra = [
@@ -22,7 +22,7 @@ const extra = [
 const inputs = [...extra, ...programs.filter(({ source }) => source.length <= 100)];
 
 for (const [name, comment] of Object.entries({ block: '/*C*/', line: '//C\n' })) {
-	test(`${name} comments`, { timeout: 120_000 }, async () => {
+	test(`${name} comments`, { timeout: 120_000 }, () => {
 		/** @type {string[]} */
 		const failures = [];
 		let checked = 0;
@@ -64,6 +64,6 @@ for (const [name, comment] of Object.entries({ block: '/*C*/', line: '//C\n' }))
 			}
 		}
 
-		await expect_known_failures(`comments-${name}`, checked, failures);
+		expect_no_failures(failures, checked, 20_000);
 	});
 }
