@@ -240,3 +240,29 @@ test('visitors can be replaced while printing', () => {
 	expect(print(ast, visitors).code).toBe('renamed + data.value + renamed;');
 	expect(seen).toEqual(['value', 'data', 'value']);
 });
+
+test('bindings are tracked if `_` is skipped for generated nodes', async () => {
+	// the first `print` of a process is the one that matters
+	vi.resetModules();
+	const { print } = await import('../src/index.js');
+	const { default: ts } = await import('../src/languages/ts/index.js');
+
+	const source = '(/** @type {string} */ name) => name';
+	const { ast, comments } = acornParse(source, { fileExtension: 'js' });
+	const { params, body } = /** @type {any} */ (ast.body[0]).expression;
+
+	/** @type {any} */
+	const base = ts({ comments });
+
+	/** @type {any} */
+	const visitors = {
+		...base,
+		_(/** @type {any} */ node, /** @type {Context} */ context, /** @type {any} */ visit) {
+			if (node.loc) base._(node, context, visit);
+			else visit(node);
+		}
+	};
+
+	const wrapper = { type: 'ArrowFunctionExpression', params, body };
+	expect(print(/** @type {any} */ (wrapper), visitors).code).toBe(source);
+});

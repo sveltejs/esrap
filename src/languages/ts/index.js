@@ -286,6 +286,10 @@ export default (options = {}) => {
 	const quote_char = options.quotes === 'double' ? '"' : "'";
 
 	const comments = options.comments ?? [];
+
+	// this can't wait until `_` is called, since custom visitors may skip it for some nodes
+	has_type_casts ||= comments.some(is_jsdoc_type_comment);
+
 	const parenthesized_sequences = new Set();
 
 	let comment_index = 0;
@@ -1096,6 +1100,7 @@ export default (options = {}) => {
 				write_additional_comments(context, options.getLeadingComments(node), 'leading');
 			}
 
+			// `comments` can also be populated after creating the visitors
 			if (parent === null) has_type_casts ||= comments.some(is_jsdoc_type_comment);
 
 			const { type, loc } = node;
