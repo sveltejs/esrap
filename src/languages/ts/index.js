@@ -2315,6 +2315,7 @@ export default (options = {}) => {
 		TSFunctionType: shared['TSFunctionType|TSConstructorType'],
 
 		TSIndexSignature(node, context) {
+			if (node.static) context.write('static ');
 			if (node.readonly) context.write('readonly ');
 			context.write('[');
 
