@@ -819,7 +819,9 @@ export default (options = {}) => {
 			if (node.left.type === 'VariableDeclaration') {
 				write_for_head_declaration(node.left, context);
 			} else {
-				context.visit(node.left);
+				// `for (async of` is reserved for arrow functions
+				const is_async = node.left.type === 'Identifier' && node.left.name === 'async';
+				maybe_wrap(context, node.left, is_async || starts_with_let(node.left, false));
 			}
 
 			context.write(node.type === 'ForInStatement' ? ' in ' : ' of ');
@@ -1387,6 +1389,7 @@ export default (options = {}) => {
 			// Avoid turning expressions into declarations or directives.
 			const wrap =
 				leads_with_curly_or_keyword(node.expression) ||
+				starts_with_let(node.expression, true) ||
 				(node.expression.type === 'Literal' &&
 					typeof node.expression.value === 'string' &&
 					(!('directive' in node) || typeof node.directive !== 'string'));
@@ -1402,7 +1405,11 @@ export default (options = {}) => {
 				if (node.init.type === 'VariableDeclaration') {
 					write_for_head_declaration(node.init, context, true);
 				} else {
-					maybe_wrap(context, node.init, contains_in_operator(node.init));
+					maybe_wrap(
+						context,
+						node.init,
+						contains_in_operator(node.init) || starts_with_let(node.init, false)
+					);
 				}
 			}
 
@@ -2961,6 +2968,55 @@ function leads_with_curly_or_keyword(node) {
 		}
 	}
 	return false;
+}
+
+/**
+ * Outside strict mode `let` can be an identifier, but not everywhere: `let[` starts
+ * a declaration in a statement, as does (almost) any `let` in the head of a `for` loop.
+ * @param {TSESTree.Node} node
+ * @param {boolean} only_before_bracket
+ * @returns {boolean}
+ */
+function starts_with_let(node, only_before_bracket) {
+	switch (node.type) {
+		case 'Identifier':
+			return node.name === 'let' && !only_before_bracket;
+
+		case 'MemberExpression':
+			return starts_with_let(
+				node.object,
+				// `let?.[` is fine, as is `let.a[`
+				only_before_bracket &&
+					!(node.computed && !node.optional && node.object.type === 'Identifier')
+			);
+
+		case 'AssignmentExpression':
+		case 'BinaryExpression':
+		case 'LogicalExpression':
+			return starts_with_let(node.left, only_before_bracket);
+
+		case 'CallExpression':
+			return starts_with_let(node.callee, only_before_bracket);
+
+		case 'ChainExpression':
+		case 'TSAsExpression':
+		case 'TSInstantiationExpression':
+		case 'TSNonNullExpression':
+		case 'TSSatisfiesExpression':
+			return starts_with_let(node.expression, only_before_bracket);
+
+		case 'ConditionalExpression':
+			return starts_with_let(node.test, only_before_bracket);
+
+		case 'TaggedTemplateExpression':
+			return starts_with_let(node.tag, only_before_bracket);
+
+		case 'UpdateExpression':
+			return !node.prefix && starts_with_let(node.argument, only_before_bracket);
+
+		default:
+			return false;
+	}
 }
 
 /**
