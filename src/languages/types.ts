@@ -2,6 +2,7 @@ import type { BaseNode } from '../types.js';
 
 export type TSOptions = {
 	quotes?: 'double' | 'single';
+	normalizeShorthand?: boolean;
 	comments?: Comment[];
 	getLeadingComments?: (node: BaseNode) => BaseComment[] | undefined;
 	getTrailingComments?: (node: BaseNode) => BaseComment[] | undefined;
