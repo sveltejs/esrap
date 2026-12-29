@@ -2735,6 +2735,9 @@ function operand_needs_wrap(node, parent, is_right) {
 		);
 	}
 
+	// TypeScript takes the `<` in `a << (b as T<U>) - c` to be the start of type arguments
+	if (is_right && parent.operator === '<<' && starts_with_wrapped_type(node)) return true;
+
 	// `f<T> > x`, `f<T> + x` etc are parsed as comparisons rather than type arguments
 	if (!is_right && /^[<>+-]/.test(parent.operator) && ends_with_type_arguments(node)) {
 		return true;
@@ -2776,6 +2779,44 @@ function operand_needs_wrap(node, parent, is_right) {
 	}
 
 	return OPERATOR_PRECEDENCE[operator] < OPERATOR_PRECEDENCE[parent.operator];
+}
+
+/**
+ * Whether printing `node` would start with a cast or an instantiation expression between parentheses
+ * @param {TSESTree.Node} node
+ * @returns {boolean}
+ */
+function starts_with_wrapped_type(node) {
+	/** @type {TSESTree.Node} */
+	let child;
+
+	switch (node.type) {
+		case 'BinaryExpression':
+			child = node.left;
+			break;
+		case 'MemberExpression':
+			child = node.object;
+			break;
+		case 'CallExpression':
+			child = node.callee;
+			break;
+		case 'TaggedTemplateExpression':
+			child = node.tag;
+			break;
+		case 'ChainExpression':
+		case 'TSNonNullExpression':
+			child = node.expression;
+			break;
+		default:
+			return false;
+	}
+
+	return (
+		child.type === 'TSAsExpression' ||
+		child.type === 'TSSatisfiesExpression' ||
+		child.type === 'TSInstantiationExpression' ||
+		starts_with_wrapped_type(child)
+	);
 }
 
 /**
