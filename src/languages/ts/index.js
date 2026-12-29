@@ -2710,6 +2710,19 @@ function is_cast(node) {
 }
 
 /**
+ * `as` and `satisfies` have the precedence of a relational operator, so `a + b as T`
+ * is `(a + b) as T` but `a === b as T` is `a === (b as T)`
+ * @param {TSESTree.Expression} node
+ */
+function cast_operand_needs_wrap(node) {
+	if (node.type === 'BinaryExpression') {
+		return OPERATOR_PRECEDENCE[node.operator] < OPERATOR_PRECEDENCE['<'];
+	}
+
+	return EXPRESSIONS_PRECEDENCE[node.type] < EXPRESSIONS_PRECEDENCE.TSAsExpression;
+}
+
+/**
  *
  * @param {TSESTree.Expression | TSESTree.PrivateIdentifier} node
  * @param {TSESTree.BinaryExpression | TSESTree.LogicalExpression} parent
@@ -2760,19 +2773,6 @@ function operand_needs_wrap(node, parent, is_right) {
 	}
 
 	return OPERATOR_PRECEDENCE[operator] < OPERATOR_PRECEDENCE[parent.operator];
-}
-
-/**
- * `as` and `satisfies` have the precedence of a relational operator, so `a + b as T`
- * is `(a + b) as T` but `a === b as T` is `a === (b as T)`
- * @param {TSESTree.Expression} node
- */
-function cast_operand_needs_wrap(node) {
-	if (node.type === 'BinaryExpression') {
-		return OPERATOR_PRECEDENCE[node.operator] < OPERATOR_PRECEDENCE['<'];
-	}
-
-	return EXPRESSIONS_PRECEDENCE[node.type] < EXPRESSIONS_PRECEDENCE.TSAsExpression;
 }
 
 /**
