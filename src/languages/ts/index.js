@@ -643,7 +643,18 @@ export default (options = {}) => {
 
 			context.write(` ${node.operator} `);
 
-			maybe_wrap(context, node.right, operand_needs_wrap(node.right, node, true));
+			const wrap = operand_needs_wrap(node.right, node, true);
+
+			// TypeScript takes the first `<` in `a << (b as T<U>)` to be the start of type arguments
+			const wrap_twice =
+				node.operator === '<<' &&
+				// a sequence expression always prints its own parentheses
+				(wrap || node.right.type === 'SequenceExpression') &&
+				starts_with_type_arguments(node.right);
+
+			if (wrap_twice) context.write('(');
+			maybe_wrap(context, node.right, wrap);
+			if (wrap_twice) context.write(')');
 		},
 
 		/**
@@ -1074,6 +1085,33 @@ export default (options = {}) => {
 		}
 	};
 
+	/** @type {Set<TSESTree.Node>} */
+	const ambiguous_comparisons = new Set();
+
+	/**
+	 * TypeScript takes `(a as T) < b, c > (d)` to be a call with type arguments
+	 * @param {TSESTree.Node} node
+	 */
+	function mark_ambiguous_comparisons(node) {
+		/** @type {Array<TSESTree.Node | null>} */
+		let list;
+
+		if (node.type === 'ArrayExpression') list = node.elements;
+		else if (node.type === 'CallExpression' || node.type === 'NewExpression') list = node.arguments;
+		else if (node.type === 'SequenceExpression') list = node.expressions;
+		else return;
+
+		let has_closing = false;
+
+		for (let i = list.length - 1; i >= 0; i -= 1) {
+			const child = list[i];
+			if (!child) continue;
+
+			if (has_closing && ends_with_cast_less_than(child)) ambiguous_comparisons.add(child);
+			has_closing ||= starts_with_greater_than(child);
+		}
+	}
+
 	/** @type {Visitors<TSESTree.Node>} */
 	const visitors = {
 		_(node, context, visit) {
@@ -1102,8 +1140,13 @@ export default (options = {}) => {
 			const previous = parent;
 			parent = node;
 
+			mark_ambiguous_comparisons(node);
+			const wrap = ambiguous_comparisons.delete(node);
+
 			try {
+				if (wrap) write_bracket(context, '(');
 				visit(node);
+				if (wrap) write_bracket(context, ')');
 			} finally {
 				parent = previous;
 			}
@@ -2725,8 +2768,22 @@ function operand_needs_wrap(node, parent, is_right) {
 	if (node.type === 'PrivateIdentifier') return false;
 
 	if (!is_right && (node.type === 'TSAsExpression' || node.type === 'TSSatisfiesExpression')) {
-		// `**` would be invalid, `&`/`|` would be swallowed into the trailing type
-		return parent.operator === '**' || parent.operator === '&' || parent.operator === '|';
+		// `&`/`|` extend the type. Keep `<` tokens out of type arguments. If the operator binds
+		// tighter than `as`, `a < (b as T) >> c` would become `((a < b) as T) >> c`
+		return (
+			parent.operator === '&' ||
+			parent.operator === '|' ||
+			parent.operator[0] === '<' ||
+			OPERATOR_PRECEDENCE[parent.operator] > OPERATOR_PRECEDENCE['<']
+		);
+	}
+
+	// TypeScript takes the `<` in `a << (b as T<U>) - c` to be the start of type arguments
+	if (is_right && parent.operator === '<<' && starts_with_wrapped_type(node)) return true;
+
+	// `f<T> > x`, `f<T> + x` etc are parsed as comparisons rather than type arguments
+	if (!is_right && /^[<>+-]/.test(parent.operator) && ends_with_type_arguments(node)) {
+		return true;
 	}
 
 	// special case where logical expressions and coalesce expressions cannot be mixed,
@@ -2768,18 +2825,166 @@ function operand_needs_wrap(node, parent, is_right) {
 }
 
 /**
+ * Write a bracket that isn't in the source, without using up any tokens
+ * @param {Context} context
+ * @param {string} bracket
+ */
+function write_bracket(context, bracket) {
+	const child_context = new Context({});
+	child_context.write(bracket);
+	context.append(child_context);
+}
+
+/**
+ * Whether `node` ends with a comparison like `(a as T) < b`
+ * @param {TSESTree.Node} node
+ * @returns {boolean}
+ */
+function ends_with_cast_less_than(node) {
+	switch (node.type) {
+		case 'BinaryExpression':
+			return (
+				node.operator === '<' &&
+				(node.left.type === 'TSAsExpression' || node.left.type === 'TSSatisfiesExpression')
+			);
+		case 'LogicalExpression':
+			return ends_with_cast_less_than(node.right);
+		case 'ConditionalExpression':
+			return ends_with_cast_less_than(node.alternate);
+		default:
+			return false;
+	}
+}
+
+/**
+ * Whether `node` starts with a comparison like `a > b`
+ * @param {TSESTree.Node} node
+ * @returns {boolean}
+ */
+function starts_with_greater_than(node) {
+	switch (node.type) {
+		case 'BinaryExpression':
+			return node.operator[0] === '>' || starts_with_greater_than(node.left);
+		case 'LogicalExpression':
+			return starts_with_greater_than(node.left);
+		case 'ConditionalExpression':
+			return starts_with_greater_than(node.test);
+		default:
+			return false;
+	}
+}
+
+/**
+ * Whether a type can contain type arguments. Only rules out the simple cases
+ * @param {TSESTree.TypeNode} type
+ */
+function can_contain_type_arguments(type) {
+	if (type.type === 'TSTypeReference') return !!type.typeArguments;
+	return !/Keyword$|^TS(Literal|This)Type$/.test(type.type);
+}
+
+/**
+ * Whether printing `node` would start with something like `a as T<U>` or `a<T>`, without parentheses
+ * @param {TSESTree.Node} node
+ * @returns {boolean}
+ */
+function starts_with_type_arguments(node) {
+	switch (node.type) {
+		case 'TSAsExpression':
+		case 'TSSatisfiesExpression':
+			return can_contain_type_arguments(node.typeAnnotation);
+		case 'TSInstantiationExpression':
+			return true;
+		case 'CallExpression':
+			return !!node.typeArguments || starts_with_type_arguments(node.callee);
+		case 'TaggedTemplateExpression':
+			return !!node.typeArguments || starts_with_type_arguments(node.tag);
+		case 'MemberExpression':
+			return starts_with_type_arguments(node.object);
+		case 'ChainExpression':
+		case 'TSNonNullExpression':
+			return starts_with_type_arguments(node.expression);
+		case 'BinaryExpression':
+		case 'LogicalExpression':
+			return !operand_needs_wrap(node.left, node, false) && starts_with_type_arguments(node.left);
+		case 'ConditionalExpression':
+			return starts_with_type_arguments(node.test);
+		case 'SequenceExpression':
+			return node.expressions.some(starts_with_type_arguments);
+		default:
+			return false;
+	}
+}
+
+/**
+ * Whether printing `node` would start with a cast or an instantiation expression between parentheses
+ * @param {TSESTree.Node} node
+ * @returns {boolean}
+ */
+function starts_with_wrapped_type(node) {
+	/** @type {TSESTree.Node} */
+	let child;
+
+	switch (node.type) {
+		case 'BinaryExpression':
+			child = node.left;
+			break;
+		case 'MemberExpression':
+			child = node.object;
+			break;
+		case 'CallExpression':
+			child = node.callee;
+			break;
+		case 'TaggedTemplateExpression':
+			child = node.tag;
+			break;
+		case 'ChainExpression':
+		case 'TSNonNullExpression':
+			child = node.expression;
+			break;
+		default:
+			return false;
+	}
+
+	return (
+		child.type === 'TSAsExpression' ||
+		child.type === 'TSSatisfiesExpression' ||
+		child.type === 'TSInstantiationExpression' ||
+		starts_with_wrapped_type(child)
+	);
+}
+
+/**
+ * Whether printing `node` as an operand would end with the type arguments of an instantiation
+ * expression (`f<T>`, `a + f<T>`, `typeof f<T>`). Operands that get parenthesized don't count.
+ * @param {TSESTree.Node} node
+ * @returns {boolean}
+ */
+function ends_with_type_arguments(node) {
+	switch (node.type) {
+		case 'TSInstantiationExpression':
+			return true;
+		case 'BinaryExpression':
+			return !operand_needs_wrap(node.right, node, true) && ends_with_type_arguments(node.right);
+		case 'UnaryExpression':
+		case 'AwaitExpression':
+			return ends_with_type_arguments(node.argument);
+		case 'ChainExpression':
+		case 'TSTypeAssertion':
+			return ends_with_type_arguments(node.expression);
+		default:
+			return false;
+	}
+}
+
+/**
  * @param {Context} context
  * @param {TSESTree.Node} node
  * @param {boolean} wrap
  */
 function maybe_wrap(context, node, wrap) {
 	if (wrap) {
-		// parentheses the source doesn't have map to the expression they wrap
-		if (node.loc) context.location(node.loc.start.line, node.loc.start.column);
-		context.write('(');
-		context.visit(node);
-		context.write(')');
-		if (node.loc) context.location(node.loc.end.line, node.loc.end.column);
+		context.wrap(node);
 	} else {
 		context.visit(node);
 	}
