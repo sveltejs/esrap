@@ -205,3 +205,38 @@ test('works without TextEncoder and TextDecoder', async () => {
 		vi.resetModules();
 	}
 });
+
+test('visitors can be replaced while printing', () => {
+	const { ast } = acornParse('value + data.value + value;', { fileExtension: 'js' });
+
+	/** @type {any} */
+	const base = ts();
+
+	/** @type {string[]} */
+	const seen = [];
+
+	/** @type {any} */
+	const visitors = {
+		...base,
+		_(/** @type {any} */ node, /** @type {Context} */ context, /** @type {any} */ visit) {
+			if (node.type === 'Identifier') seen.push(node.name);
+			base._(node, context, visit);
+		},
+		Identifier(/** @type {any} */ node, /** @type {Context} */ context) {
+			context.write(node.name === 'value' ? 'renamed' : node.name);
+		},
+		MemberExpression(/** @type {any} */ node, /** @type {Context} */ context) {
+			context.visit(node.object);
+			context.write('.');
+
+			const { _, Identifier } = visitors;
+			visitors._ = undefined;
+			visitors.Identifier = base.Identifier;
+			context.visit(node.property);
+			Object.assign(visitors, { _, Identifier });
+		}
+	};
+
+	expect(print(ast, visitors).code).toBe('renamed + data.value + renamed;');
+	expect(seen).toEqual(['value', 'data', 'value']);
+});

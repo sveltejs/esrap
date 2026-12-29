@@ -12,14 +12,7 @@ export const indent_newline = 7;
 
 export class Context {
 	#visitors;
-	#root;
 	#tokens;
-
-	/**
-	 * The visitors that were used so far. Looking them up in a `Map` is faster than in a large object
-	 * @type {Map<string, any>}
-	 */
-	#cache;
 	#has_newline = false;
 
 	/**
@@ -41,14 +34,11 @@ export class Context {
 	 * @param {Visitors} visitors
 	 * @param {Command[]} commands
 	 * @param {Tokens | null} tokens
-	 * @param {Map<string, any>} cache
 	 */
-	constructor(visitors, commands = [], tokens = null, cache = new Map()) {
+	constructor(visitors, commands = [], tokens = null) {
 		this.#visitors = visitors;
-		this.#root = visitors._;
 		this._commands = commands;
 		this.#tokens = tokens;
-		this.#cache = cache;
 	}
 
 	indent() {
@@ -142,34 +132,31 @@ export class Context {
 	 */
 	visit(node) {
 		const { type } = node;
-		let visitor = this.#cache.get(type);
+
+		// custom visitors can be replaced while printing, so these must not be cached
+		const visitor = this.#visitors[type];
+		const root = this.#visitors._;
 
 		if (!visitor) {
-			visitor = this.#visitors[type];
+			let message = `Not implemented: ${type}`;
 
-			if (!visitor) {
-				let message = `Not implemented: ${type}`;
-
-				if (type.includes('TS')) {
-					message += ` (consider using 'esrap/languages/ts')`;
-				}
-
-				if (type.includes('JSX')) {
-					message += ` (consider using 'esrap/languages/tsx')`;
-				}
-
-				throw new Error(message);
+			if (type.includes('TS')) {
+				message += ` (consider using 'esrap/languages/ts')`;
 			}
 
-			this.#cache.set(type, visitor);
+			if (type.includes('JSX')) {
+				message += ` (consider using 'esrap/languages/tsx')`;
+			}
+
+			throw new Error(message);
 		}
 
 		const tokens = this.#tokens;
 		const previous = tokens?.enter(node);
 
-		if (this.#root) {
+		if (root) {
 			// @ts-ignore
-			this.#root.call(this.#visitors, node, this, (node) => visitor(node, this));
+			root.call(this.#visitors, node, this, (node) => visitor(node, this));
 		} else {
 			// @ts-ignore
 			visitor(node, this);
@@ -187,7 +174,7 @@ export class Context {
 	}
 
 	new() {
-		return new Context(this.#visitors, [], this.#tokens, this.#cache);
+		return new Context(this.#visitors, [], this.#tokens);
 	}
 
 	/**
