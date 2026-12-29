@@ -137,6 +137,32 @@ export class Context {
 		if (previous) tokens?.exit(node, previous);
 	}
 
+	/**
+	 * Write `node` between parentheses. These are mapped to the ones around `node` in the
+	 * source if `tokens` were passed to `print`, and otherwise to the start and end of `node`.
+	 * @param {BaseNode} node
+	 * @param {Context} [content] what to write between the parentheses, if `node` was visited already
+	 */
+	wrap(node, content) {
+		const source = this.#tokens?.parentheses(node);
+		const open = source?.open.start ?? node.loc?.start;
+		const close = source?.close.end ?? node.loc?.end;
+
+		if (open) this.location(open.line, open.column);
+		this.#commands.push('(');
+		if (source) this.location(source.open.end.line, source.open.end.column);
+
+		if (content) this.append(content);
+		else this.visit(node);
+
+		if (source) this.location(source.close.start.line, source.close.start.column);
+		this.#commands.push(')');
+		if (close) this.location(close.line, close.column);
+
+		if (source) this.#tokens?.skip(source.close.end);
+		if (this.#has_newline) this.multiline = true;
+	}
+
 	empty() {
 		return !this.#commands.some(has_content);
 	}

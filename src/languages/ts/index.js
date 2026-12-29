@@ -239,10 +239,18 @@ function is_jsdoc_type_comment(comment) {
 }
 
 /**
+ * Contexts whose output starts with a comment
+ * @type {WeakSet<Context>}
+ */
+const LEADING_COMMENTS = new WeakSet();
+
+/**
  * @param {BaseComment} comment
  * @param {Context} context
  */
 function write_comment(comment, context) {
+	if (context.empty()) LEADING_COMMENTS.add(context);
+
 	if (comment.type === 'Line') {
 		context.write(`//${comment.value}`);
 	} else {
@@ -346,6 +354,31 @@ export default (options = {}) => {
 			(comment) => comment.loc && node.loc && !before(comment.loc.start, node.loc.start)
 		);
 		if (comment_index === -1) comment_index = comments.length;
+	}
+
+	/**
+	 * Visit the operand of a `return`, `throw` or `yield`, which has to start on the same line as
+	 * the keyword. If a comment comes first, wrap the operand in parentheses, since the comment may
+	 * contain or be followed by a newline.
+	 * @param {Context} context
+	 * @param {TSESTree.Node} node
+	 */
+	function visit_restricted_operand(context, node) {
+		if (has_leading_comment(node)) {
+			maybe_wrap(context, node, true);
+			return;
+		}
+
+		// the comment can also belong to a nested node (`(// c\n a).b`) or come from
+		// `getLeadingComments`, which is only known once the operand is printed
+		const child_context = context.new();
+		child_context.visit(node);
+
+		if (LEADING_COMMENTS.has(child_context)) {
+			context.wrap(node, child_context);
+		} else {
+			context.append(child_context);
+		}
 	}
 
 	/** @param {TSESTree.Node} node */
@@ -1772,18 +1805,11 @@ export default (options = {}) => {
 			token(context, 'return', node);
 
 			if (node.argument) {
-				const contains_comment =
-					comments[comment_index] &&
-					comments[comment_index].loc &&
-					node.argument.loc &&
-					before(comments[comment_index].loc.start, node.argument.loc.start);
-
-				context.write(contains_comment ? ' (' : ' ');
-				context.visit(node.argument);
-				context.write(contains_comment ? ');' : ';');
-			} else {
-				context.write(';');
+				context.write(' ');
+				visit_restricted_operand(context, node.argument);
 			}
+
+			context.write(';');
 		},
 
 		SequenceExpression(node, context) {
@@ -1901,7 +1927,7 @@ export default (options = {}) => {
 		ThrowStatement(node, context) {
 			token(context, 'throw', node);
 			context.write(' ');
-			if (node.argument) context.visit(node.argument);
+			if (node.argument) visit_restricted_operand(context, node.argument);
 			context.write(';');
 		},
 
@@ -1994,7 +2020,12 @@ export default (options = {}) => {
 
 			if (node.argument) {
 				context.write(' ');
-				context.visit(node.argument);
+
+				if (node.delegate) {
+					context.visit(node.argument);
+				} else {
+					visit_restricted_operand(context, node.argument);
+				}
 			}
 		},
 
@@ -2774,12 +2805,7 @@ function operand_needs_wrap(node, parent, is_right) {
  */
 function maybe_wrap(context, node, wrap) {
 	if (wrap) {
-		// parentheses the source doesn't have map to the expression they wrap
-		if (node.loc) context.location(node.loc.start.line, node.loc.start.column);
-		context.write('(');
-		context.visit(node);
-		context.write(')');
-		if (node.loc) context.location(node.loc.end.line, node.loc.end.column);
+		context.wrap(node);
 	} else {
 		context.visit(node);
 	}
