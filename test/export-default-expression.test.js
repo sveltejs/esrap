@@ -30,3 +30,9 @@ for (const [name, language] of Object.entries({ ts, tsx })) {
 		}
 	}
 }
+
+test('a decorated class declaration that Acorn parses as an expression keeps its binding', () => {
+	const { ast } = acornParse('export default @decorate class Inner {}\nnew Inner();');
+
+	expect(print(ast, ts()).code).toBe('@decorate\nexport default class Inner {};\n\nnew Inner();');
+});

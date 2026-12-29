@@ -1300,7 +1300,8 @@ export default (options = {}) => {
 
 		ExportDefaultDeclaration(node, context) {
 			const d = node.declaration;
-			const is_expression = d.type in EXPRESSIONS_PRECEDENCE;
+			const is_expression =
+				d.type in EXPRESSIONS_PRECEDENCE && !is_mislabelled_class_declaration(node);
 
 			// Declaration decorators precede `export`; expression decorators stay inside the parens.
 			if (!is_expression && 'decorators' in d) {
@@ -2865,6 +2866,25 @@ function visit_without_decorators(context, node) {
 	}
 }
 
+/**
+ * Acorn produces a `ClassExpression` for the declaration in `export default @dec class A {}`.
+ * Treating it as an expression would remove the `A` binding from the module. A parenthesized
+ * class can't be mistaken for one, since its `)` makes the export end after the class.
+ * @param {TSESTree.ExportDefaultDeclaration} node
+ */
+function is_mislabelled_class_declaration(node) {
+	const d = node.declaration;
+
+	return (
+		/** @type {string} */ (d.type) === 'ClassExpression' &&
+		'decorators' in d &&
+		d.decorators?.length > 0 &&
+		!!d.loc &&
+		!!node.loc &&
+		!before(d.loc.end, node.loc.end)
+	);
+}
+
 /** @param {TSESTree.Node} node */
 function has_call_expression(node) {
 	while (node) {
@@ -2953,9 +2973,15 @@ function leads_with_curly_or_keyword(node, allow_object = false) {
 				node = node.argument;
 				continue;
 
+			case 'TSNonNullExpression':
+				if (EXPRESSIONS_PRECEDENCE[node.expression.type] < EXPRESSIONS_PRECEDENCE[node.type]) {
+					return false;
+				}
+				node = node.expression;
+				continue;
+
 			case 'TSAsExpression':
 			case 'TSSatisfiesExpression':
-			case 'TSNonNullExpression':
 				node = node.expression;
 				continue;
 
