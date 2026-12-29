@@ -19,3 +19,16 @@ import(
 	'module'
 	// c
 );
+
+import('module', {
+	with: {
+		// d
+		type: 'json'
+	}
+});
+
+f(/* a */ /* b */);
+
+f(
+	// only
+);

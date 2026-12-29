@@ -449,43 +449,107 @@ export default (options = {}) => {
 	}
 
 	/**
-	 * Writes the comments still pending before a closing `)` (after the last argument, or in an
-	 * empty argument list) so they stay inside the parentheses. Left pending, they would be
-	 * printed after the `)`, by whatever comes next.
-	 * Returns true when a comment needs the argument list to be multiline.
+	 * Write the comments that are still pending before a closing `)`, which would otherwise be
+	 * printed after it. Returns true if they need the argument list to be multiline.
 	 * @param {Context} context
 	 * @param {boolean} has_args
-	 * @param {{ line: number, column: number } | null} from the last argument's end, or the callee's end for an empty list
+	 * @param {{ line: number, column: number } | null} from the end of whatever precedes the comments
 	 * @param {{ line: number, column: number } | null} to the end of the node, after the `)`
 	 * @returns {boolean}
 	 */
 	function flush_comments_before_close(context, has_args, from, to) {
-		const inside = /** @type {typeof comments} */ ([]);
+		let end = comment_index;
+		while (to && comments[end]?.loc && before(comments[end].loc.start, to)) end += 1;
 
-		for (let i = comment_index; i < comments.length; i += 1) {
-			const comment = comments[i];
-			if (!comment?.loc || !to || !before(comment.loc.start, to)) break;
-			inside.push(comment);
-		}
+		const pending = comments.slice(comment_index, end);
+		comment_index = end;
 
-		// a Line comment must end its line, and a comment on a later line than the
-		// previous token would otherwise be printed on the same line as it
-		const multiline = inside.some(
+		// a line comment must end its line, and a comment on its own line should stay there
+		const multiline = pending.some(
 			(comment) => comment.type === 'Line' || (from !== null && comment.loc.start.line > from.line)
 		);
 
-		inside.forEach((comment, index) => {
-			if (multiline && (has_args || index > 0)) {
-				context.newline();
-			} else if (index > 0 || has_args) {
-				context.space();
+		pending.forEach((comment, i) => {
+			if (has_args || i > 0) {
+				if (multiline) context.newline();
+				else context.space();
 			}
 
 			write_comment(comment, context);
-			comment_index += 1;
 		});
 
 		return multiline;
+	}
+
+	/**
+	 * Write the parenthesized arguments of a call, `new` or `import()`
+	 * @param {Context} context
+	 * @param {TSESTree.Node[]} args
+	 * @param {{ line: number, column: number } | null} start the end of whatever precedes the `(`
+	 * @param {{ line: number, column: number } | null} end the end of the node, after the `)`
+	 */
+	function write_arguments(context, args, start, end) {
+		const open = context.new();
+		const join = context.new();
+
+		context.write('(');
+		context.append(open);
+
+		// if the final argument is multiline, it doesn't need to force all the
+		// other arguments to also be multiline
+		const child_context = context.new();
+		const final_context = context.new();
+
+		context.append(child_context);
+		context.append(final_context);
+
+		for (let i = 0; i < args.length; i += 1) {
+			const is_last = i === args.length - 1;
+			const context = is_last ? final_context : child_context;
+			const arg = args[i];
+
+			// special case — if final argument has a comment above it,
+			// we make the whole sequence multiline
+			if (
+				is_last &&
+				arg.loc &&
+				comments[comment_index] &&
+				comments[comment_index].loc &&
+				comments[comment_index].loc.start.line < arg.loc.start.line
+			) {
+				child_context.multiline = true;
+			}
+
+			context.visit(arg);
+
+			if (!is_last) context.write(',');
+
+			const next = is_last ? end : (args[i + 1]?.loc?.start ?? null);
+
+			flush_trailing_comments(context, arg.loc?.end ?? null, next);
+
+			if (!is_last) context.append(join);
+		}
+
+		const from = args.length > 0 ? (args[args.length - 1].loc?.end ?? null) : start;
+
+		if (flush_comments_before_close(final_context, args.length > 0, from, end)) {
+			child_context.multiline = true;
+		}
+
+		context.multiline ||= child_context.multiline || final_context.multiline;
+
+		if (child_context.multiline) {
+			open.indent();
+			open.newline();
+			join.newline();
+			context.dedent();
+			context.newline();
+		} else {
+			join.write(' ');
+		}
+
+		context.write(')');
 	}
 
 	/**
@@ -739,79 +803,12 @@ export default (options = {}) => {
 
 			if (node.typeArguments) context.visit(node.typeArguments);
 
-			const open = context.new();
-			const join = context.new();
-
-			context.write('(');
-			context.append(open);
-
-			// if the final argument is multiline, it doesn't need to force all the
-			// other arguments to also be multiline
-			const child_context = context.new();
-			const final_context = context.new();
-
-			context.append(child_context);
-			context.append(final_context);
-
-			for (let i = 0; i < node.arguments.length; i += 1) {
-				const is_last = i === node.arguments.length - 1;
-				const context = is_last ? final_context : child_context;
-				const arg = node.arguments[i];
-
-				// special case — if final argument has a comment above it,
-				// we make the whole sequence multiline
-				if (
-					is_last &&
-					arg.loc &&
-					comments[comment_index] &&
-					comments[comment_index].loc &&
-					comments[comment_index].loc.start.line < arg.loc.start.line
-				) {
-					child_context.multiline = true;
-				}
-
-				context.visit(arg);
-
-				if (!is_last) context.write(',');
-
-				const next = is_last
-					? (node.loc?.end ?? null)
-					: (node.arguments[i + 1]?.loc?.start ?? null);
-
-				flush_trailing_comments(context, arg.loc?.end ?? null, next);
-
-				if (!is_last) context.append(join);
-			}
-
-			// Comments after the last argument (or in an empty list) would otherwise be printed
-			// after the `)`, so they are written inside the parentheses first.
-			if (
-				flush_comments_before_close(
-					final_context,
-					node.arguments.length > 0,
-					node.arguments[node.arguments.length - 1]?.loc?.end ??
-						node.typeArguments?.loc?.end ??
-						node.callee.loc?.end ??
-						null,
-					node.loc?.end ?? null
-				)
-			) {
-				child_context.multiline = true;
-			}
-
-			context.multiline ||= child_context.multiline || final_context.multiline;
-
-			if (child_context.multiline) {
-				open.indent();
-				open.newline();
-				join.newline();
-				context.dedent();
-				context.newline();
-			} else {
-				join.write(' ');
-			}
-
-			context.write(')');
+			write_arguments(
+				context,
+				node.arguments,
+				(node.typeArguments ?? node.callee).loc?.end ?? null,
+				node.loc?.end ?? null
+			);
 		},
 
 		/**
@@ -1613,61 +1610,16 @@ export default (options = {}) => {
 				context.write('.');
 				context.write(phase);
 			}
-			context.write('(');
 
-			// the types haven't been updated for arguments and options yet
-			const import_node = /** @type {any} */ (node);
-			const parts = [
-				import_node.source,
-				...(import_node.arguments ?? []),
-				...(import_node.options ? [import_node.options] : [])
-			];
+			// the types haven't been updated for `arguments`
+			const { source, arguments: args, options } = /** @type {any} */ (node);
 
-			const open = context.new();
-			const join = context.new();
-			const child_context = context.new();
-
-			context.append(open);
-			context.append(child_context);
-
-			for (let i = 0; i < parts.length; i += 1) {
-				const is_last = i === parts.length - 1;
-				const part = parts[i];
-
-				child_context.visit(part);
-				if (!is_last) child_context.write(',');
-
-				const next = is_last ? (node.loc?.end ?? null) : (parts[i + 1]?.loc?.start ?? null);
-				flush_trailing_comments(child_context, part.loc?.end ?? null, next);
-
-				if (!is_last) child_context.append(join);
-			}
-
-			// comments after the last part, e.g. `import(\n'module'\n// c\n)`, stay inside the parentheses
-			if (
-				flush_comments_before_close(
-					child_context,
-					true,
-					parts[parts.length - 1]?.loc?.end ?? null,
-					node.loc?.end ?? null
-				)
-			) {
-				child_context.multiline = true;
-			}
-
-			context.multiline ||= child_context.multiline;
-
-			if (child_context.multiline) {
-				open.indent();
-				open.newline();
-				join.newline();
-				context.dedent();
-				context.newline();
-			} else {
-				join.write(' ');
-			}
-
-			context.write(')');
+			write_arguments(
+				context,
+				[source, ...(args ?? []), ...(options ? [options] : [])],
+				node.loc?.start ?? null,
+				node.loc?.end ?? null
+			);
 		},
 
 		ImportSpecifier(node, context) {
